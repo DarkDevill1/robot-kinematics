@@ -251,9 +251,16 @@ The cursor turns into a grab hand when it is over the gripper, so the handle is 
 
 The build tag in the top right of the page, and again in the footer, names the version that is loaded, so a stale cached bundle is visible at a glance. Asset URLs carry the same version, so a new release is fetched instead of being served from cache.
 
-Input is handled in two layers. Pointer events are the normal path. If no pointer event ever arrives, the same drag core is driven by plain mouse events (mousedown on the canvas, mousemove and mouseup on the document, no pointer capture), and on browsers without pointer events one finger orbits while two fingers pinch and pan. Add `?input=mouse` or `?input=pointer` to the URL to force one path, which is the quickest way to tell a browser problem from a page problem.
+Input is handled defensively, because a drag is the one gesture a page can lose quietly.
 
-A small readout in the bottom right of the viewport counts the pointer, mouse and wheel events the page has received, names the path in use, shows the last gesture, and prints the browser's user agent string. If a screenshot shows zero events while the user is dragging, the browser is not delivering them; if it shows events but no movement, the page is at fault.
+- A drag starts on any pointerdown or mousedown whose position is over the canvas, whatever element the browser reports as the target. A transparent layer above the canvas therefore cannot swallow it.
+- Pointer events and plain mouse events are both bound, all the time. Whichever family arrives drives the same drag code, and duplicates are harmless because a repeated move at the same coordinates produces no delta.
+- Move and release are bound to the window, not the canvas, so a drag survives leaving the canvas, re-entering it, and releasing the button anywhere on the page. Nothing depends on pointer capture.
+- Controls inside the viewport are excluded by element, so clicking zoom or Fit does not start a drag.
+- Browsers without pointer events get touch handling: one finger orbits, two fingers pinch and pan.
+- `?input=mouse` or `?input=pointer` on the URL forces one path, which separates a browser problem from a page problem in a single reload.
+
+A small readout in the bottom right of the viewport shows, live: the input path in use, whether a drag is active, the element the last press landed on, the last delta applied, the gesture in progress, the pointer, mouse, move and wheel event counts, and the browser's user agent string. One screenshot of that line says whether the browser is delivering events, where the press landed, and whether the page is applying the movement.
 
 ## Running it
 

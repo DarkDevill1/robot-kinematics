@@ -1,5 +1,5 @@
 /* Robot Kinematics Studio - interface logic. */
-import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.4.0';
+import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.5.0';
 import {
   forwardKinematics,
   solveIK,
@@ -9,11 +9,11 @@ import {
   distance,
   sampleWorkspace,
   estimateLoop
-} from './kinematics.js?v=1.4.0';
-import { RobotView } from './scene3d.js?v=1.4.0';
-import { PlanarView } from './views2d.js?v=1.4.0';
-import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.4.0';
-import { StepPlot } from './plot.js?v=1.4.0';
+} from './kinematics.js?v=1.5.0';
+import { RobotView } from './scene3d.js?v=1.5.0';
+import { PlanarView } from './views2d.js?v=1.5.0';
+import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.5.0';
+import { StepPlot } from './plot.js?v=1.5.0';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -36,7 +36,7 @@ const state = {
   needsRender: true
 };
 
-const BUILD = '1.4.0';
+const BUILD = '1.5.0';
 
 const el = {};
 
@@ -743,14 +743,20 @@ function init() {
   el.inputMeter = $('inputMeter');
   setupSceneDrag();
   setupCameraControls();
-  el.scene.onInput = (counts, gesture, mode) => {
+  el.scene.onInput = (counts, gesture, mode, drag) => {
     if (!el.inputMeter) return;
-    el.inputMeter.textContent = 'input ' + mode + '  |  pointer ' + counts.pointer +
-      '  mouse ' + counts.mouse + '  wheel ' + counts.wheel + '  |  ' + gesture +
-      '  |  ' + (navigator.userAgent || 'no user agent');
+    const state = drag
+      ? 'drag ' + (drag.active ? 'ON' : 'off') + '  down-on ' + drag.downTarget +
+        '  dx ' + Math.round(drag.dx) + '  dy ' + Math.round(drag.dy)
+      : 'drag off';
+    el.inputMeter.textContent = 'input ' + mode + '  |  ' + state + '  |  ' + gesture +
+      '  |  ptr ' + counts.pointer + '  mouse ' + counts.mouse + '  move ' + counts.move +
+      '  wheel ' + counts.wheel + '  |  ' + (navigator.userAgent || 'no user agent');
   };
   if (el.inputMeter) {
-    el.inputMeter.textContent = 'input ' + el.scene.inputMode() + '  |  pointer 0  mouse 0  wheel 0  |  waiting  |  ' + (navigator.userAgent || 'no user agent');
+    el.inputMeter.textContent = 'input ' + el.scene.inputMode() +
+      '  |  drag off  down-on -  dx 0  dy 0  |  waiting' +
+      '  |  ptr 0  mouse 0  move 0  wheel 0  |  ' + (navigator.userAgent || 'no user agent');
   }
   el.topView = new PlanarView($('topView'), 'top');
   el.sideView = new PlanarView($('sideView'), 'side');

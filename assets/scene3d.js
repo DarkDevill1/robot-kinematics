@@ -5,7 +5,7 @@
  * The scene is lit for clarity: a key light with shadows, a cool fill, a rim
  * light, and a ground plane so the arm sits in space instead of floating.
  */
-import * as THREE from '../vendor/three.module.min.js?v=1.4.0';
+import * as THREE from '../vendor/three.module.min.js?v=1.5.0';
 
 const Z_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 
@@ -99,7 +99,9 @@ export class RobotView {
     this.dragHooks = null;
     this.externalDrag = false;
     this.sawPointer = false;
-    this.inputCounts = { pointer: 0, mouse: 0, touch: 0, wheel: 0 };
+    this.inputCounts = { pointer: 0, mouse: 0, move: 0, wheel: 0, touch: 0 };
+    this.dragState = { active: false, downTarget: '-', dx: 0, dy: 0, downAt: 0 };
+    this.mousePathUsed = false;
     this.lastGesture = 'none';
     this.onInput = null;
     this.onCamera = null;
@@ -478,6 +480,10 @@ export class RobotView {
   /** True when the pointer is over the tool handle. */
   pickTool(clientX, clientY) {
     if (!this.toolPick) return false;
+    // The camera may have moved since the last render, and a raycast uses the
+    // camera matrix, so refresh it before picking.
+    this.camera.updateMatrixWorld(true);
+    this.toolPick.updateMatrixWorld(true);
     this.raycaster.setFromCamera(this.pointerNdc(clientX, clientY), this.camera);
     return this.raycaster.intersectObject(this.toolPick, false).length > 0;
   }
@@ -491,6 +497,7 @@ export class RobotView {
   /** World point under the pointer on the drag plane, as a robot-space position. */
   toolDragRobotPoint(clientX, clientY) {
     if (!this.dragPlanePoint) return null;
+    this.camera.updateMatrixWorld(true);
     this.raycaster.setFromCamera(this.pointerNdc(clientX, clientY), this.camera);
     const normal = new THREE.Vector3();
     this.camera.getWorldDirection(normal);
@@ -504,21 +511,13 @@ export class RobotView {
   noteInput(kind) {
     if (this.inputCounts[kind] === undefined) this.inputCounts[kind] = 0;
     this.inputCounts[kind] += 1;
-    if (this.onInput) this.onInput(this.inputCounts, this.lastGesture, this.inputMode());
+    if (this.onInput) this.onInput(this.inputCounts, this.lastGesture, this.inputMode(), this.dragState);
   }
 
   inputMode() {
     if (this.forceInput) return this.forceInput;
     if (!window.PointerEvent) return 'mouse';
-    return this.sawPointer ? 'pointer' : 'mouse';
-  }
-
-  /** True when the mouse-event path should handle input. */
-  useMousePath() {
-    if (this.forceInput === 'mouse') return true;
-    if (this.forceInput === 'pointer') return false;
-    if (!window.PointerEvent) return true;
-    return !this.sawPointer;
+    return this.mousePathUsed ? 'mouse (fallback)' : 'pointer';
   }
 
   /* One drag core, fed by pointer events, mouse events or touch events. */
@@ -533,6 +532,11 @@ export class RobotView {
     if (this.dragHooks && this.dragHooks.down && this.dragHooks.down(gesture)) {
       this.externalDrag = true;
       this.lastGesture = 'gripper drag';
+      this.pointer.x = x;
+      this.pointer.y = y;
+      this.dragState.active = true;
+      this.dragState.dx = 0;
+      this.dragState.dy = 0;
       this.noteInput('drag');
       return true;
     }
@@ -541,12 +545,19 @@ export class RobotView {
     this.pointer.x = x;
     this.pointer.y = y;
     this.lastGesture = this.pointer.mode === 'pan' ? 'pan' : 'orbit';
+    this.dragState.active = true;
+    this.dragState.dx = 0;
+    this.dragState.dy = 0;
     this.noteInput('drag');
     return false;
   }
 
   moveDrag(x, y) {
     if (this.externalDrag) {
+      this.dragState.dx = x - this.pointer.x;
+      this.dragState.dy = y - this.pointer.y;
+      this.pointer.x = x;
+      this.pointer.y = y;
       if (this.dragHooks && this.dragHooks.move) this.dragHooks.move({ clientX: x, clientY: y });
       return;
     }
@@ -558,6 +569,8 @@ export class RobotView {
     const dy = y - this.pointer.y;
     this.pointer.x = x;
     this.pointer.y = y;
+    this.dragState.dx = dx;
+    this.dragState.dy = dy;
     if (this.pointer.mode === 'pan') {
       const scale = this.orbit.radius * 0.0016;
       this.orbit.target.x -= dx * scale * Math.cos(this.orbit.theta);
@@ -576,6 +589,7 @@ export class RobotView {
       if (this.dragHooks && this.dragHooks.up) this.dragHooks.up({});
     }
     this.pointer.active = false;
+    this.dragState.active = false;
   }
 
   applyZoom(deltaY) {
@@ -589,65 +603,74 @@ export class RobotView {
     const canvas = this.canvas;
     const pointers = new Map();
     let pinch = null;
-    let mouseDown = false;
 
-    const startPinch = () => {
-      const list = [...pointers.values()];
-      if (list.length < 2) return;
-      const [a, b] = list;
-      pinch = {
-        distance: Math.hypot(a.x - b.x, a.y - b.y),
-        radius: this.orbit.radius,
-        midX: (a.x + b.x) / 2,
-        midY: (a.y + b.y) / 2
-      };
-      this.pointer.active = false;
+    const inCanvas = (x, y) => {
+      const rect = canvas.getBoundingClientRect();
+      return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
     };
 
-    /* --- pointer events: the normal path for mouse, pen and touch --- */
-    canvas.addEventListener('pointerdown', (event) => {
+    const isControl = (target) => !!(target && target.closest &&
+      target.closest('button, input, select, label, a, output, textarea'));
+
+    const describe = (target) => {
+      if (!target) return 'null';
+      if (target.id) return '#' + target.id;
+      const tag = (target.tagName || 'node').toLowerCase();
+      const cls = typeof target.className === 'string' && target.className
+        ? '.' + target.className.trim().split(/\s+/)[0]
+        : '';
+      return tag + cls;
+    };
+
+    // A drag starts on any pointerdown or mousedown whose position is over the
+    // canvas, whatever element the browser reports as the target. Both event
+    // families stay live, and move and end are bound to window, so a drag survives
+    // the pointer leaving the canvas and a browser that sends one family only.
+    const begin = (event, pointerType) => {
+      if (isControl(event.target)) return false;
+      if (!inCanvas(event.clientX, event.clientY)) return false;
+      this.dragState.downTarget = describe(event.target);
+      this.dragState.downAt = performance.now();
+      this.startDrag(event.clientX, event.clientY, {
+        button: event.button,
+        shiftKey: event.shiftKey,
+        pointerType
+      });
+      return true;
+    };
+
+    /* --- pointer events --- */
+    document.addEventListener('pointerdown', (event) => {
       this.noteInput('pointer');
       if (this.forceInput === 'mouse') return;
       this.sawPointer = true;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (pointers.size === 2) {
-        startPinch();
+      if (pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        this.endDrag();
+        pinch = {
+          distance: Math.hypot(a.x - b.x, a.y - b.y),
+          radius: this.orbit.radius,
+          midX: (a.x + b.x) / 2,
+          midY: (a.y + b.y) / 2
+        };
         return;
       }
-      if (pointers.size > 2) return;
-      this.startDrag(event.clientX, event.clientY, event);
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch (err) {
-        // Pointer capture is a nicety; the drag works without it.
-      }
-      if (event.cancelable) event.preventDefault();
-    });
+      if (begin(event, event.pointerType || 'mouse') && event.cancelable) event.preventDefault();
+    }, true);
 
-    const endPointer = (event) => {
+    const finishPointer = (event) => {
       this.noteInput('pointer');
       if (this.forceInput === 'mouse') return;
       pointers.delete(event.pointerId);
-      if (pinch && pointers.size < 2) pinch = null;
+      if (pointers.size < 2) pinch = null;
       this.endDrag();
-      if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) {
-        try {
-          canvas.releasePointerCapture(event.pointerId);
-        } catch (err) {
-          // already released
-        }
-      }
     };
-    canvas.addEventListener('pointerup', endPointer);
-    canvas.addEventListener('pointercancel', endPointer);
-    canvas.addEventListener('pointerleave', () => {
-      if (!this.pointer.active && this.hoverHook) this.hoverHook(null);
-    });
+    window.addEventListener('pointerup', finishPointer, true);
+    window.addEventListener('pointercancel', finishPointer, true);
 
-    canvas.addEventListener('pointermove', (event) => {
-      this.noteInput('pointer');
+    window.addEventListener('pointermove', (event) => {
       if (this.forceInput === 'mouse') return;
-      this.sawPointer = true;
       const tracked = pointers.get(event.pointerId);
       if (tracked) {
         tracked.x = event.clientX;
@@ -658,73 +681,80 @@ export class RobotView {
         const [a, b] = [...pointers.values()];
         const distance = Math.hypot(a.x - b.x, a.y - b.y);
         if (pinch.distance > 1 && distance > 1) {
-          const scale = pinch.distance / distance;
-          this.orbit.radius = Math.max(0.35, Math.min(14, pinch.radius * scale));
+          this.orbit.radius = Math.max(0.35, Math.min(14, pinch.radius * (pinch.distance / distance)));
         }
         const midX = (a.x + b.x) / 2;
         const midY = (a.y + b.y) / 2;
         const panScale = this.orbit.radius * 0.0016;
-        const dx = midX - pinch.midX;
-        const dy = midY - pinch.midY;
-        this.orbit.target.x -= dx * panScale * Math.cos(this.orbit.theta);
-        this.orbit.target.z += dx * panScale * Math.sin(this.orbit.theta);
-        this.orbit.target.y += dy * panScale;
+        this.orbit.target.x -= (midX - pinch.midX) * panScale * Math.cos(this.orbit.theta);
+        this.orbit.target.z += (midX - pinch.midX) * panScale * Math.sin(this.orbit.theta);
+        this.orbit.target.y += (midY - pinch.midY) * panScale;
         pinch.midX = midX;
         pinch.midY = midY;
         this.lastGesture = 'pinch';
+        this.noteInput('move');
         this.updateCamera();
         return;
       }
 
+      if (!this.pointer.active && !this.externalDrag) {
+        if (inCanvas(event.clientX, event.clientY)) {
+          this.noteInput('move');
+          if (this.hoverHook) this.hoverHook(event);
+        }
+        return;
+      }
+      this.noteInput('move');
       this.moveDrag(event.clientX, event.clientY);
-    });
+    }, true);
 
-    /* --- mouse events: the fallback, used when pointer events never arrive --- */
-    const onMouseDown = (event) => {
+    /* --- plain mouse events, always bound --- */
+    document.addEventListener('mousedown', (event) => {
       this.noteInput('mouse');
-      if (!this.useMousePath()) return;
+      if (this.forceInput === 'pointer') return;
       if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
-      mouseDown = true;
-      this.startDrag(event.clientX, event.clientY, { button: event.button, shiftKey: event.shiftKey, pointerType: 'mouse' });
-      document.addEventListener('mousemove', onMouseMove);
-      document.addEventListener('mouseup', onMouseUp);
-      if (event.cancelable) event.preventDefault();
-    };
+      if (begin(event, 'mouse')) {
+        if (!this.sawPointer) this.mousePathUsed = true;
+        if (event.cancelable) event.preventDefault();
+      }
+    }, true);
 
-    const onMouseMove = (event) => {
-      this.noteInput('mouse');
-      if (!this.useMousePath()) return;
-      if (mouseDown || this.externalDrag) this.moveDrag(event.clientX, event.clientY);
-      else if (this.hoverHook) this.hoverHook({ clientX: event.clientX, clientY: event.clientY });
-    };
+    window.addEventListener('mousemove', (event) => {
+      if (this.forceInput === 'pointer') return;
+      if (!this.pointer.active && !this.externalDrag) {
+        if (inCanvas(event.clientX, event.clientY)) {
+          this.noteInput('move');
+          if (this.hoverHook) this.hoverHook(event);
+        }
+        return;
+      }
+      this.noteInput('move');
+      this.moveDrag(event.clientX, event.clientY);
+    }, true);
 
-    const onMouseUp = () => {
+    const finishMouse = () => {
       this.noteInput('mouse');
-      mouseDown = false;
+      if (this.forceInput === 'pointer') return;
       this.endDrag();
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
     };
+    window.addEventListener('mouseup', finishMouse, true);
 
-    canvas.addEventListener('mousedown', onMouseDown);
-    canvas.addEventListener('mousemove', onMouseMove);
-    canvas.addEventListener('mouseleave', () => {
-      if (!this.pointer.active && this.hoverHook) this.hoverHook(null);
-    });
-    document.addEventListener('mouseup', onMouseUp);
-
-    /* --- touch events: only for browsers without pointer events --- */
-    const touchCentre = (touches) => {
+    /* --- touch events, for browsers without pointer events --- */
+    const centre = (touches) => {
       const [a, b] = touches;
-      return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+      return {
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+      };
     };
     let touchPinch = null;
     canvas.addEventListener('touchstart', (event) => {
       this.noteInput('touch');
       if (window.PointerEvent) return;
       if (event.touches.length >= 2) {
-        touchPinch = { ...touchCentre(event.touches), radius: this.orbit.radius };
-        this.pointer.active = false;
+        this.endDrag();
+        touchPinch = { ...centre(event.touches), radius: this.orbit.radius };
         return;
       }
       const touch = event.touches[0];
@@ -736,16 +766,16 @@ export class RobotView {
       this.noteInput('touch');
       if (window.PointerEvent) return;
       if (event.touches.length >= 2 && touchPinch) {
-        const centre = touchCentre(event.touches);
-        if (touchPinch.distance > 1 && centre.distance > 1) {
-          this.orbit.radius = Math.max(0.35, Math.min(14, touchPinch.radius * (touchPinch.distance / centre.distance)));
+        const c = centre(event.touches);
+        if (touchPinch.distance > 1 && c.distance > 1) {
+          this.orbit.radius = Math.max(0.35, Math.min(14, touchPinch.radius * (touchPinch.distance / c.distance)));
         }
         const panScale = this.orbit.radius * 0.0016;
-        this.orbit.target.x -= (centre.x - touchPinch.x) * panScale * Math.cos(this.orbit.theta);
-        this.orbit.target.z += (centre.x - touchPinch.x) * panScale * Math.sin(this.orbit.theta);
-        this.orbit.target.y += (centre.y - touchPinch.y) * panScale;
-        touchPinch.x = centre.x;
-        touchPinch.y = centre.y;
+        this.orbit.target.x -= (c.x - touchPinch.x) * panScale * Math.cos(this.orbit.theta);
+        this.orbit.target.z += (c.x - touchPinch.x) * panScale * Math.sin(this.orbit.theta);
+        this.orbit.target.y += (c.y - touchPinch.y) * panScale;
+        touchPinch.x = c.x;
+        touchPinch.y = c.y;
         this.updateCamera();
       } else if (event.touches.length === 1) {
         const touch = event.touches[0];

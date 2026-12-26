@@ -1,5 +1,5 @@
 /* Robot Kinematics Studio - interface logic. */
-import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.5.0';
+import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.6.0';
 import {
   forwardKinematics,
   solveIK,
@@ -9,11 +9,11 @@ import {
   distance,
   sampleWorkspace,
   estimateLoop
-} from './kinematics.js?v=1.5.0';
-import { RobotView } from './scene3d.js?v=1.5.0';
-import { PlanarView } from './views2d.js?v=1.5.0';
-import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.5.0';
-import { StepPlot } from './plot.js?v=1.5.0';
+} from './kinematics.js?v=1.6.0';
+import { RobotView } from './scene3d.js?v=1.6.0';
+import { PlanarView } from './views2d.js?v=1.6.0';
+import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.6.0';
+import { StepPlot } from './plot.js?v=1.6.0';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -36,7 +36,7 @@ const state = {
   needsRender: true
 };
 
-const BUILD = '1.5.0';
+const BUILD = '1.6.0';
 
 const el = {};
 

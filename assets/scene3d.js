@@ -5,7 +5,7 @@
  * The scene is lit for clarity: a key light with shadows, a cool fill, a rim
  * light, and a ground plane so the arm sits in space instead of floating.
  */
-import * as THREE from '../vendor/three.module.min.js?v=1.5.0';
+import * as THREE from '../vendor/three.module.min.js?v=1.6.0';
 
 const Z_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 
@@ -102,6 +102,10 @@ export class RobotView {
     this.inputCounts = { pointer: 0, mouse: 0, move: 0, wheel: 0, touch: 0 };
     this.dragState = { active: false, downTarget: '-', dx: 0, dy: 0, downAt: 0 };
     this.mousePathUsed = false;
+    this.needsRender = true;
+    this.frameCount = 0;
+    this.renderLoopStarted = false;
+    this.ready = false;
     this.lastGesture = 'none';
     this.onInput = null;
     this.onCamera = null;
@@ -125,6 +129,9 @@ export class RobotView {
     this.pointer = { active: false, mode: 'rotate', x: 0, y: 0 };
     this.bindPointer();
     this.resize();
+    this.ready = true;
+    this.render();
+    this.startRenderLoop();
   }
 
   buildTool() {
@@ -355,6 +362,8 @@ export class RobotView {
 
   update(fk, robot) {
     if (!robot) return;
+    this.invalidate();
+    if (this.ready) this.render();
     const positions = fk.positions;
     const up = new THREE.Vector3(0, 1, 0);
     const from = new THREE.Vector3();
@@ -452,6 +461,8 @@ export class RobotView {
 
   updateCamera() {
     if (this.onCamera) this.onCamera(this.orbit);
+    this.invalidate();
+    if (this.ready) this.render();
     const { theta, phi, radius, target } = this.orbit;
     this.camera.position.set(
       target.x + radius * Math.sin(phi) * Math.cos(theta),
@@ -660,11 +671,11 @@ export class RobotView {
     }, true);
 
     const finishPointer = (event) => {
-      this.noteInput('pointer');
       if (this.forceInput === 'mouse') return;
       pointers.delete(event.pointerId);
       if (pointers.size < 2) pinch = null;
       this.endDrag();
+      this.noteInput('pointer');
     };
     window.addEventListener('pointerup', finishPointer, true);
     window.addEventListener('pointercancel', finishPointer, true);
@@ -733,9 +744,9 @@ export class RobotView {
     }, true);
 
     const finishMouse = () => {
-      this.noteInput('mouse');
       if (this.forceInput === 'pointer') return;
       this.endDrag();
+      this.noteInput('mouse');
     };
     window.addEventListener('mouseup', finishMouse, true);
 
@@ -808,7 +819,29 @@ export class RobotView {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Ask for a frame on the next animation tick. */
+  invalidate() {
+    this.needsRender = true;
+  }
+
   render() {
+    this.needsRender = false;
+    this.frameCount += 1;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Keep drawing: a camera move or a pose change only marks the view dirty, and
+   * the next animation frame draws it. Without this the view only refreshed when
+   * something else happened to call render, which made orbiting look broken.
+   */
+  startRenderLoop() {
+    if (this.renderLoopStarted) return;
+    this.renderLoopStarted = true;
+    const tick = () => {
+      if (this.needsRender && !document.hidden) this.render();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 }

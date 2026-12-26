@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot Kinematics Studio - forward and inverse kinematics with live simulation</title>
+  <meta name="description" content="Forward and inverse kinematics for 2-DOF, 3-DOF, SCARA and 6-DOF arms, with DH tables, a live 3D simulation and 2D projections.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Robot Kinematics Studio">
+  <meta property="og:description" content="Forward and inverse kinematics for four arm types, with DH tables, a live 3D simulation and 2D projections.">
+  <meta property="og:image" content="screenshots/app.png">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div class="brand-text">
+        <h1>Robot Kinematics Studio</h1>
+        <p>Forward and inverse kinematics for four arm types, with a live 3D view.</p>
+      </div>
+    </div>
+    <nav class="topnav">
+      <a href="https://github.com/DarkDevill1/robot-kinematics" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <main class="layout">
+    <aside class="panel controls">
+      <section>
+        <h2>Robot</h2>
+        <div class="robot-tabs" id="robotTabs"></div>
+        <p class="robot-desc" id="robotDesc"></p>
+      </section>
+
+      <section>
+        <h2>Joint angles</h2>
+        <div class="joints" id="joints"></div>
+      </section>
+
+      <section>
+        <h2>Presets</h2>
+        <div class="presets" id="presets"></div>
+        <button type="button" class="ghost small full" id="resetJoints">Reset to home pose</button>
+      </section>
+
+      <section class="ik-section">
+        <h2>Inverse kinematics</h2>
+        <p class="hint">Tool position in metres. The solver returns joint angles and moves the arm.</p>
+        <div class="ik-grid">
+          <label>X<input type="number" id="tx" step="0.01" value="0"></label>
+          <label>Y<input type="number" id="ty" step="0.01" value="0"></label>
+          <label>Z<input type="number" id="tz" step="0.01" value="0"></label>
+        </div>
+        <div class="ik-grid" id="orientationRow">
+          <label>Roll<input type="number" id="tr" step="1" value="0"></label>
+          <label>Pitch<input type="number" id="tp" step="1" value="0"></label>
+          <label>Yaw<input type="number" id="tyaw" step="1" value="0"></label>
+        </div>
+        <label class="check" id="matchOrientationWrap"><input type="checkbox" id="matchOrientation" checked> Match tool orientation</label>
+        <div class="ik-actions">
+          <button type="button" class="primary" id="solveBtn">Solve IK</button>
+          <button type="button" class="ghost small" id="fromPoseBtn">Target = current pose</button>
+        </div>
+        <p class="ik-result" id="ikResult"></p>
+      </section>
+    </aside>
+
+    <section class="panel viewport">
+      <div class="canvas-wrap">
+        <canvas id="scene"></canvas>
+        <div class="overlay">
+          <label class="check"><input type="checkbox" id="trailToggle" checked> Tool trail</label>
+          <button type="button" class="ghost small" id="resetViewBtn">Reset view</button>
+        </div>
+      </div>
+      <p class="canvas-hint">Drag to orbit, scroll to zoom, shift-drag to pan.</p>
+      <div class="readouts">
+        <div class="readout"><span class="label">Tool position</span><span class="value" id="readPosition"></span></div>
+        <div class="readout"><span class="label">Tool orientation</span><span class="value" id="readOrientation"></span></div>
+        <div class="readout"><span class="label">Last solve</span><span class="value" id="readSolver"></span></div>
+      </div>
+    </section>
+
+    <section class="side">
+      <div class="panel views">
+        <h2>Projections</h2>
+        <figure>
+          <canvas id="topView"></canvas>
+          <figcaption>Top view, XY plane</figcaption>
+        </figure>
+        <figure>
+          <canvas id="sideView"></canvas>
+          <figcaption>Side view, XZ plane</figcaption>
+        </figure>
+      </div>
+
+      <div class="panel dh">
+        <h2>DH parameters</h2>
+        <table id="dhTable">
+          <thead>
+            <tr><th>Joint</th><th>Type</th><th>a (m)</th><th>alpha (deg)</th><th>d (m)</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="hint">Edit a value to rebuild the arm. R is revolute, P is prismatic.</p>
+        <button type="button" class="ghost small full" id="resetDh">Restore default table</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>Everything runs in the browser. Standard Denavit-Hartenberg convention, lengths in metres, angles in degrees on screen.</span>
+  </footer>
+
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>

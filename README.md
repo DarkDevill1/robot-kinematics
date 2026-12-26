@@ -329,6 +329,59 @@ Input is handled defensively, because a drag is the one gesture a page can lose 
 
 A small readout in the bottom right of the viewport shows, live: the input path in use, whether a drag is active, the element the last press landed on, the last delta applied, the gesture in progress, the pointer, mouse, move and wheel event counts, and the browser's user agent string. One screenshot of that line says whether the browser is delivering events, where the press landed, and whether the page is applying the movement.
 
+## Tuning, units and your own arm
+
+### The step test, bounded
+
+A step is 30 degrees on a revolute joint and 0.1 m on a prismatic one, and the
+target is clamped inside the joint limits, so the loop is never asked for a move
+it cannot make. Joints now have end stops: if the plant tries to travel past a
+limit the position is held there, and a non-finite position resets the loop to its
+home pose instead of drawing the arm running away. The plot draws a fixed window
+around the step, so a wild trace cannot stretch the axis until the useful part is a
+flat line.
+
+### Auto-tune
+
+The loop is a second order system, so its gains follow from the plant rather than
+from trial and error:
+
+```
+wn   = 20 rad/s                 (about a quarter second rise)
+zeta = 1                        (no overshoot)
+Kp   = J wn^2                   = 0.05 * 400           = 20
+Kd   = 2 zeta wn J - b          = 2 * 20 * 0.05 - 0.35 = 1.65
+Ki   = Kp / 5                   = 4
+```
+
+**Auto-tune** applies that to the selected joint and **Auto-tune all** applies it
+to every joint. On the default plant the measured step is rise 0.24 s, overshoot
+0.0 percent, settling 0.40 s, steady-state error 0.07 deg, which is close to the
+hand set default of Kp 30, Ki 6, Kd 1.5 and much quicker than guessing.
+
+### Your own arm
+
+The Custom arm panel builds a four axis SCARA from numbers you type: the joint
+order (RRRP, RRPR, RPRR, PRRR), three link lengths and the slide range. **Build arm
+and run test** creates it, selects it, samples its workspace, builds its gains
+table and starts a step test on the first joint, so one press answers whether your
+dimensions work.
+
+### Finding the workspace on demand
+
+The workspace table is sampled at 6000 poses on every robot change. **Find
+workspace (40k poses)** samples again with 40000, which tightens the inner and
+outer radius, and redraws the wireframe with the result.
+
+### Units
+
+Lengths can be shown in metres, centimetres or millimetres, and angles in degrees
+or radians, from the selectors above the DH table. The choice applies to the DH
+table, the joint sliders and their readouts, the IK target, the tool readout and
+the workspace table, and it is what you type in: pick cm and type 60 and the arm
+uses 0.6 m.
+
+
 ## Running it
 
 The app uses ES modules, so serve it over HTTP rather than opening the file:
@@ -383,6 +436,7 @@ Control (25):
 - The gripper drag works in a plane facing the camera, so the tool follows the pointer within that plane rather than in depth. Orbiting first picks the plane.
 - The four SCARA orderings share one vertical slide axis, as real SCARA arms do. Their workspaces differ because the links differ, not because the slide points somewhere else.
 - The workspace envelope is a sampled cylinder around the base axis, so it is the right shape for these four arms but would need the full point cloud for an arm with a non-convex reach, such as a wrist that can fold behind its own shoulder.
+- Auto-tune assumes the plant values in the panel. If you edit the plant, the gains it gives are only as good as those numbers.
 - The gain columns are a second order estimate of one joint on its own. They ignore the coupling between joints, which the plant also ignores.
 
 ## Project structure

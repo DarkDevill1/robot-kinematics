@@ -235,6 +235,51 @@ export const ROBOTS = [
   }
 ];
 
+/**
+ * Build a four axis SCARA from the user's own dimensions. The ordering picks which
+ * joints shape the planar chain and where the slide sits, exactly like the four
+ * built in arms, so the same closed form solver applies.
+ */
+export function buildCustomScara(options = {}) {
+  const order = String(options.order || 'RRRP').toUpperCase();
+  const a1 = Math.max(0.01, options.a1 ?? 0.5);
+  const a2 = Math.max(0.01, options.a2 ?? 0.4);
+  const a3 = Math.max(0.01, options.a3 ?? 0.25);
+  const slideMin = options.slideMin ?? -0.35;
+  const slideMax = options.slideMax ?? 0.35;
+  const link = (label, a) => revolute(label, -150 * DEG, 150 * DEG, { a, alpha: 0 });
+  const roll = (label) => revolute(label, -180 * DEG, 180 * DEG, { a: 0, alpha: 0 });
+  const slide = (label) => prismatic(label, slideMin, slideMax, { d: 0 });
+
+  const variants = {
+    RRRP: { dh: [link('q1 (base)', a1), link('q2 (shoulder)', a2), link('q3 (elbow)', a3), slide('q4 (Z)')], ik: 'scaraRRRP', reach: a1 + a2 + a3 },
+    RRPR: { dh: [link('q1 (base)', a1), link('q2 (shoulder)', a2), slide('q3 (Z)'), roll('q4 (tool roll)')], ik: 'scaraRRPR', reach: a1 + a2 },
+    RPRR: { dh: [link('q1 (base)', a1), slide('q2 (Z)'), link('q3 (elbow)', a3), roll('q4 (tool roll)')], ik: 'scaraRPRR', reach: a1 + a3 },
+    PRRR: { dh: [slide('q1 (lift)'), link('q2 (base)', a1), link('q3 (shoulder)', a2), link('q4 (elbow)', a3)], ik: 'scaraPRRR', reach: a1 + a2 + a3 }
+  };
+  const spec = variants[order] || variants.RRRP;
+  const slideHome = Math.min(slideMax, Math.max(slideMin, slideMin + (slideMax - slideMin) * 0.5));
+  const home = spec.dh.map((joint) => (joint.type === 'prismatic' ? slideHome : 0));
+
+  return {
+    id: 'custom',
+    name: 'Custom ' + order,
+    short: 'Custom ' + order,
+    ik: spec.ik,
+    description: 'Your own four axis SCARA, order ' + order + ', links ' + a1.toFixed(3) + ', ' + a2.toFixed(3) + ', ' + a3.toFixed(3) + ' m and a slide from ' + slideMin.toFixed(3) + ' to ' + slideMax.toFixed(3) + ' m. Edit any value and build it again.',
+    reach: spec.reach,
+    baseHeight: 0,
+    color: '#ffd166',
+    radius: { link: 0.05, joint: 0.07 },
+    dh: spec.dh,
+    home,
+    presets: [{ name: 'Home', q: home.slice() }],
+    target: [Math.min(spec.reach * 0.6, 0.6), 0.25, slideHome],
+    orientation: false,
+    custom: true
+  };
+}
+
 export function getRobot(id) {
   return ROBOTS.find((robot) => robot.id === id) || ROBOTS[0];
 }

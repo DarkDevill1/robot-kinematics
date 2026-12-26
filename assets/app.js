@@ -1,5 +1,5 @@
 /* Robot Kinematics Studio - interface logic. */
-import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.7.0';
+import { ROBOTS, getRobot, cloneRobot, buildCustomScara } from './robots.js?v=1.8.0';
 import {
   forwardKinematics,
   solveIK,
@@ -9,11 +9,11 @@ import {
   distance,
   sampleWorkspace,
   estimateLoop
-} from './kinematics.js?v=1.7.0';
-import { RobotView } from './scene3d.js?v=1.7.0';
-import { PlanarView } from './views2d.js?v=1.7.0';
-import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.7.0';
-import { StepPlot } from './plot.js?v=1.7.0';
+} from './kinematics.js?v=1.8.0';
+import { RobotView } from './scene3d.js?v=1.8.0';
+import { PlanarView } from './views2d.js?v=1.8.0';
+import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.8.0';
+import { StepPlot } from './plot.js?v=1.8.0';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -21,6 +21,7 @@ const SIM_STEP = 0.001;
 const RECORD_EVERY = 5;
 const PLOT_WINDOW = 6;
 const STEP_SIZE = 30 * DEG;
+const PRISMATIC_STEP = 0.1;
 
 const state = {
   robot: null,
@@ -36,7 +37,53 @@ const state = {
   needsRender: true
 };
 
-const BUILD = '1.7.0';
+
+/* ------------------------------------------------------------------- units */
+
+const UNITS = { length: 'm', angle: 'deg' };
+const LENGTH_SCALE = { m: 1, cm: 100, mm: 1000 };
+
+function lengthOut(metres) {
+  return metres * LENGTH_SCALE[UNITS.length];
+}
+
+function lengthIn(value) {
+  return value / LENGTH_SCALE[UNITS.length];
+}
+
+function lengthDigits() {
+  return UNITS.length === 'm' ? 3 : 1;
+}
+
+function lengthStep() {
+  return UNITS.length === 'm' ? 0.01 : UNITS.length === 'cm' ? 1 : 10;
+}
+
+function lengthText(metres) {
+  return fmt(lengthOut(metres), lengthDigits()) + ' ' + UNITS.length;
+}
+
+function angleOut(radians) {
+  return UNITS.angle === 'deg' ? radians * RAD : radians;
+}
+
+function angleIn(value) {
+  return UNITS.angle === 'deg' ? value * DEG : value;
+}
+
+function angleDigits() {
+  return UNITS.angle === 'deg' ? 1 : 3;
+}
+
+function angleStep() {
+  return UNITS.angle === 'deg' ? 1 : 0.01;
+}
+
+function angleText(radians) {
+  return fmt(angleOut(radians), angleDigits()) + (UNITS.angle === 'deg' ? ' deg' : ' rad');
+}
+
+const BUILD = '1.8.0';
 
 const el = {};
 
@@ -51,7 +98,7 @@ function isPrismatic(joint) {
 }
 
 function jointText(joint, value) {
-  return isPrismatic(joint) ? fmt(value, 3) + ' m' : fmt(value * RAD, 1) + ' deg';
+  return isPrismatic(joint) ? lengthText(value) : angleText(value);
 }
 
 function makeLoops(robot) {
@@ -141,27 +188,27 @@ function buildJointControls() {
     slider.type = 'range';
     slider.dataset.joint = String(index);
     if (isPrismatic(joint)) {
-      slider.min = joint.min;
-      slider.max = joint.max;
-      slider.step = 0.005;
-      slider.value = state.q[index];
+      slider.min = lengthOut(joint.min);
+      slider.max = lengthOut(joint.max);
+      slider.step = UNITS.length === 'm' ? 0.005 : UNITS.length === 'cm' ? 0.5 : 5;
+      slider.value = lengthOut(state.q[index]);
     } else {
-      slider.min = joint.min * RAD;
-      slider.max = joint.max * RAD;
-      slider.step = 0.5;
-      slider.value = state.q[index] * RAD;
+      slider.min = angleOut(joint.min);
+      slider.max = angleOut(joint.max);
+      slider.step = UNITS.angle === 'deg' ? 0.5 : 0.01;
+      slider.value = angleOut(state.q[index]);
     }
 
     const number = document.createElement('input');
     number.type = 'number';
     number.className = 'joint-number';
     number.dataset.joint = String(index);
-    number.step = isPrismatic(joint) ? 0.01 : 0.5;
-    number.value = isPrismatic(joint) ? fmt(state.q[index], 3) : fmt(state.q[index] * RAD, 1);
+    number.step = isPrismatic(joint) ? lengthStep() : angleStep();
+    number.value = isPrismatic(joint) ? fmt(lengthOut(state.q[index]), lengthDigits()) : fmt(angleOut(state.q[index]), angleDigits());
 
     const apply = (raw) => {
       if (!Number.isFinite(raw)) return;
-      const value2 = isPrismatic(joint) ? raw : raw * DEG;
+      const value2 = isPrismatic(joint) ? lengthIn(raw) : angleIn(raw);
       const clamped = Math.max(joint.min, Math.min(joint.max, value2));
       setJoint(index, clamped);
     };
@@ -279,15 +326,16 @@ function refreshGainsTable() {
   });
 }
 
-function buildWorkspaceTable() {
-  const workspace = sampleWorkspace(state.robot, 6000);
+function buildWorkspaceTable(samples = 6000) {
+  const workspace = sampleWorkspace(state.robot, samples);
   state.workspace = workspace;
-  el.wsOuter.textContent = fmt(workspace.radiusMax, 3) + ' m';
-  el.wsInner.textContent = fmt(workspace.radiusMin, 3) + ' m';
-  el.wsHeight.textContent = fmt(workspace.zMin, 3) + ' to ' + fmt(workspace.zMax, 3) + ' m';
-  el.wsSpan.textContent = fmt(workspace.zMax - workspace.zMin, 3) + ' m';
-  el.wsSamples.textContent = '6000';
+  el.wsOuter.textContent = lengthText(workspace.radiusMax);
+  el.wsInner.textContent = lengthText(workspace.radiusMin);
+  el.wsHeight.textContent = lengthText(workspace.zMin) + ' to ' + lengthText(workspace.zMax);
+  el.wsSpan.textContent = lengthText(workspace.zMax - workspace.zMin);
+  el.wsSamples.textContent = String(samples);
   el.scene.setWorkspace(el.workspaceToggle.checked ? workspace : null);
+  return workspace;
 }
 
 function buildPresets() {
@@ -308,6 +356,13 @@ function buildPresets() {
 function buildDhTable() {
   const tbody = el.dhTable.querySelector('tbody');
   tbody.innerHTML = '';
+  const headers = el.dhTable.querySelectorAll('thead th');
+  if (headers.length >= 5) {
+    headers[2].textContent = 'A (' + UNITS.length + ')';
+    headers[3].textContent = 'ALPHA (' + UNITS.angle + ')';
+    headers[4].textContent = 'D (' + UNITS.length + ')';
+  }
+
   state.robot.dh.forEach((joint, index) => {
     const row = document.createElement('tr');
 
@@ -322,27 +377,45 @@ function buildDhTable() {
     const makeInput = (value, step, onChange) => {
       const input = document.createElement('input');
       input.type = 'number';
-      input.step = step;
+      input.step = String(step);
       input.value = value;
-      input.addEventListener('change', () => {
+      const commit = () => {
         const parsed = parseFloat(input.value);
-        if (!Number.isFinite(parsed)) return;
+        if (!Number.isFinite(parsed)) {
+          input.value = value;
+          return;
+        }
         onChange(parsed);
+        buildWorkspaceTable(state.workspaceSamples || 6000);
         update(true);
-      });
+      };
+      input.addEventListener('input', commit);
+      input.addEventListener('change', commit);
       return input;
     };
 
     const cellA = document.createElement('td');
-    cellA.appendChild(makeInput(fmt(joint.a, 3), 0.01, (value) => { state.robot.dh[index].a = value; }));
+    cellA.appendChild(makeInput(
+      fmt(lengthOut(joint.a), lengthDigits()),
+      lengthStep(),
+      (value) => { state.robot.dh[index].a = lengthIn(value); }
+    ));
     row.appendChild(cellA);
 
     const cellAlpha = document.createElement('td');
-    cellAlpha.appendChild(makeInput(fmt(joint.alpha * RAD, 1), 1, (value) => { state.robot.dh[index].alpha = value * DEG; }));
+    cellAlpha.appendChild(makeInput(
+      fmt(angleOut(joint.alpha), angleDigits()),
+      angleStep(),
+      (value) => { state.robot.dh[index].alpha = angleIn(value); }
+    ));
     row.appendChild(cellAlpha);
 
     const cellD = document.createElement('td');
-    cellD.appendChild(makeInput(fmt(joint.d, 3), 0.01, (value) => { state.robot.dh[index].d = value; }));
+    cellD.appendChild(makeInput(
+      fmt(lengthOut(joint.d), lengthDigits()),
+      lengthStep(),
+      (value) => { state.robot.dh[index].d = lengthIn(value); }
+    ));
     row.appendChild(cellD);
 
     tbody.appendChild(row);
@@ -350,14 +423,14 @@ function buildDhTable() {
 }
 
 function setTargetInputs(position, rotation) {
-  el.tx.value = fmt(position[0], 3);
-  el.ty.value = fmt(position[1], 3);
-  el.tz.value = fmt(position[2], 3);
+  el.tx.value = fmt(lengthOut(position[0]), lengthDigits());
+  el.ty.value = fmt(lengthOut(position[1]), lengthDigits());
+  el.tz.value = fmt(lengthOut(position[2]), lengthDigits());
   if (rotation) {
     const euler = matrixToEulerZYX(rotation);
-    el.tr.value = fmt(euler[0] * RAD, 1);
-    el.tp.value = fmt(euler[1] * RAD, 1);
-    el.tyaw.value = fmt(euler[2] * RAD, 1);
+    el.tr.value = fmt(angleOut(euler[0]), angleDigits());
+    el.tp.value = fmt(angleOut(euler[1]), angleDigits());
+    el.tyaw.value = fmt(angleOut(euler[2]), angleDigits());
   }
 }
 
@@ -369,8 +442,12 @@ function update(frame = false) {
   el.sideView.draw(fk.positions, fk.ee.position, state.robot.reach);
 
   const euler = matrixToEulerZYX(fk.ee.rotation);
-  el.readPosition.textContent = 'x ' + fmt(fk.ee.position[0]) + '  y ' + fmt(fk.ee.position[1]) + '  z ' + fmt(fk.ee.position[2]);
-  el.readOrientation.textContent = 'roll ' + fmt(euler[0] * RAD, 1) + '  pitch ' + fmt(euler[1] * RAD, 1) + '  yaw ' + fmt(euler[2] * RAD, 1);
+  el.readPosition.textContent = 'x ' + fmt(lengthOut(fk.ee.position[0]), lengthDigits()) +
+    '  y ' + fmt(lengthOut(fk.ee.position[1]), lengthDigits()) +
+    '  z ' + fmt(lengthOut(fk.ee.position[2]), lengthDigits()) + ' ' + UNITS.length;
+  el.readOrientation.textContent = 'roll ' + fmt(angleOut(euler[0]), angleDigits()) +
+    '  pitch ' + fmt(angleOut(euler[1]), angleDigits()) +
+    '  yaw ' + fmt(angleOut(euler[2]), angleDigits()) + (UNITS.angle === 'deg' ? ' deg' : ' rad');
   el.readSolver.textContent = state.lastSolver;
 
   document.querySelectorAll('.joint-value').forEach((node) => {
@@ -387,9 +464,11 @@ function update(frame = false) {
     const joint = state.robot.dh[index];
     const value = state.q[index];
     if (input.type === 'range') {
-      input.value = isPrismatic(joint) ? value : value * RAD;
+      input.value = isPrismatic(joint) ? lengthOut(value) : angleOut(value);
     } else if (document.activeElement !== input) {
-      input.value = isPrismatic(joint) ? fmt(value, 3) : fmt(value * RAD, 1);
+      input.value = isPrismatic(joint)
+        ? fmt(lengthOut(value), lengthDigits())
+        : fmt(angleOut(value), angleDigits());
     }
   });
 
@@ -400,8 +479,18 @@ function update(frame = false) {
 function drawPlot() {
   const loop = state.loops[state.tuneJoint];
   if (!loop) return;
-  const history = loop.history.filter((sample) => sample.t >= state.simTime - PLOT_WINDOW);
-  el.plot.draw(history, { emptyText: 'Enable the loop and run a step test.' });
+  const history = loop.history
+    .filter((sample) => sample.t >= state.simTime - PLOT_WINDOW)
+    .filter((sample) => Number.isFinite(sample.actual) && Number.isFinite(sample.setpoint));
+  let bounds = null;
+  const test = state.stepTest;
+  if (test && test.joint === state.tuneJoint) {
+    const low = Math.min(test.start, test.target);
+    const high = Math.max(test.start, test.target);
+    const margin = Math.max(0.02, (high - low) * 0.7);
+    bounds = [low - margin, high + margin];
+  }
+  el.plot.draw(history, { emptyText: 'Enable the loop and run a step test.', bounds });
 }
 
 function animateTo(target, duration = 420) {
@@ -443,7 +532,23 @@ function enableControl(enabled) {
     el.controlResult.className = 'ik-result';
     el.controlResult.textContent = 'Loop running at 1 ms per step. The sliders now set the setpoint.';
   } else {
-    state.q = state.loops.map((loop) => loop.plant.position);
+    // End stops: a joint cannot travel past its limits, and a loop that leaves the
+  // rails is stopped rather than drawn running away.
+  state.loops.forEach((loop, index) => {
+    const joint = state.robot.dh[index];
+    const value = loop.plant.position;
+    if (!Number.isFinite(value)) {
+      loop.reset(state.robot.home[index]);
+      loop.setpoint = state.robot.home[index];
+      return;
+    }
+    const clamped = Math.max(joint.min, Math.min(joint.max, value));
+    if (clamped !== value) {
+      loop.plant.position = clamped;
+    }
+  });
+
+  state.q = state.loops.map((loop) => loop.plant.position);
     state.stepTest = null;
     el.controlResult.textContent = 'Loop stopped. The sliders set the joint angles directly again.';
   }
@@ -458,15 +563,23 @@ function runStepTest() {
   }
   const index = state.tuneJoint;
   const loop = state.loops[index];
+  const joint = state.robot.dh[index];
   const start = loop.plant.position;
-  const target = start + STEP_SIZE;
+  const step = isPrismatic(joint) ? PRISMATIC_STEP : STEP_SIZE;
+  const margin = (joint.max - joint.min) * 0.02;
+  const low = joint.min + margin;
+  const high = joint.max - margin;
+  let target = start + step;
+  if (target > high) target = start - step;
+  target = Math.max(low, Math.min(high, target));
   loop.reset(start);
   loop.setpoint = target;
   loop.clearHistory();
   state.stepTest = { joint: index, start, target, from: state.simTime, reported: false };
   el.metrics.textContent = 'Measuring...';
   el.controlResult.className = 'ik-result';
-  el.controlResult.textContent = 'Step of 30 degrees on J' + (index + 1) + '. Watching the loop.';
+  el.controlResult.textContent = 'Step of ' + (isPrismatic(joint) ? lengthText(step) : angleText(step)) +
+    ' on J' + (index + 1) + '. Watching the loop.';
 }
 
 function reportStepMetrics() {
@@ -506,6 +619,22 @@ function simulationTick() {
       for (const loop of state.loops) loop.record(state.simTime);
     }
   }
+
+  // End stops: a joint cannot travel past its limits, and a loop that leaves the
+  // rails is stopped rather than drawn running away.
+  state.loops.forEach((loop, index) => {
+    const joint = state.robot.dh[index];
+    const value = loop.plant.position;
+    if (!Number.isFinite(value)) {
+      loop.reset(state.robot.home[index]);
+      loop.setpoint = state.robot.home[index];
+      return;
+    }
+    const clamped = Math.max(joint.min, Math.min(joint.max, value));
+    if (clamped !== value) {
+      loop.plant.position = clamped;
+    }
+  });
 
   state.q = state.loops.map((loop) => loop.plant.position);
   state.lastSolver = 'control';
@@ -646,17 +775,91 @@ function setupSceneDrag() {
   };
 }
 
+
+/* ------------------------------------------------------------- tuning, units */
+
+/** Gains from the plant itself: wn 20 rad/s, critical damping, Ki a fifth of Kp. */
+function autoTuneGains(loop) {
+  const plant = loop.plant.params || loop.plant;
+  const wn = 20;
+  const zeta = 1;
+  const kp = plant.inertia * wn * wn;
+  const kd = Math.max(0, 2 * zeta * wn * plant.inertia - plant.damping);
+  const ki = kp / 5;
+  return {
+    kp: Math.round(kp * 10) / 10,
+    ki: Math.round(ki * 10) / 10,
+    kd: Math.round(kd * 100) / 100
+  };
+}
+
+function autoTuneSelected(all) {
+  const targets = all ? state.loops : [state.loops[state.tuneJoint]];
+  targets.forEach((loop) => loop.pid.setGains(autoTuneGains(loop)));
+  refreshGainsTable();
+  drawPlot();
+  const gains = state.loops[state.tuneJoint].pid.gains;
+  el.controlResult.className = 'ik-result';
+  el.controlResult.textContent = all
+    ? 'Auto-tuned every joint to Kp ' + gains.kp + ', Ki ' + gains.ki + ', Kd ' + gains.kd + '.'
+    : 'Auto-tuned J' + (state.tuneJoint + 1) + ' to Kp ' + gains.kp + ', Ki ' + gains.ki + ', Kd ' + gains.kd + '.';
+}
+
+function refreshUnits() {
+  buildDhTable();
+  buildJointControls();
+  buildGainsTable();
+  buildWorkspaceTable(state.workspaceSamples || 6000);
+  setTargetInputs(state.robot.target, null);
+  update(true);
+}
+
+function buildCustomArm() {
+  const order = el.customOrder.value;
+  const read = (input, fallback) => {
+    const parsed = parseFloat(input.value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  const robot = buildCustomScara({
+    order,
+    a1: lengthIn(read(el.customA1, 0.5)),
+    a2: lengthIn(read(el.customA2, 0.4)),
+    a3: lengthIn(read(el.customA3, 0.25)),
+    slideMin: lengthIn(read(el.customSlideMin, -0.35)),
+    slideMax: lengthIn(read(el.customSlideMax, 0.35))
+  });
+  const existing = ROBOTS.findIndex((item) => item.id === 'custom');
+  if (existing >= 0) ROBOTS[existing] = robot;
+  else ROBOTS.push(robot);
+  selectRobot('custom');
+  el.customResult.className = 'ik-result';
+  el.customResult.textContent = 'Built ' + order + '. Running the step test on J1.';
+  runStepTest();
+}
+
+function setupCustomArm() {
+  el.customOrder = $('customOrder');
+  el.customA1 = $('customA1');
+  el.customA2 = $('customA2');
+  el.customA3 = $('customA3');
+  el.customSlideMin = $('customSlideMin');
+  el.customSlideMax = $('customSlideMax');
+  el.customResult = $('customResult');
+  const build = $('buildCustom');
+  if (build) build.addEventListener('click', buildCustomArm);
+}
+
 /* ---------------------------------------------------------------- kinematics */
 
 function readTarget() {
   const target = {
-    position: [parseFloat(el.tx.value) || 0, parseFloat(el.ty.value) || 0, parseFloat(el.tz.value) || 0]
+    position: [lengthIn(parseFloat(el.tx.value) || 0), lengthIn(parseFloat(el.ty.value) || 0), lengthIn(parseFloat(el.tz.value) || 0)]
   };
   if (state.robot.orientation && el.matchOrientation.checked) {
     target.rotation = eulerZYXToMatrix(
-      (parseFloat(el.tr.value) || 0) * DEG,
-      (parseFloat(el.tp.value) || 0) * DEG,
-      (parseFloat(el.tyaw.value) || 0) * DEG
+      angleIn(parseFloat(el.tr.value) || 0),
+      angleIn(parseFloat(el.tp.value) || 0),
+      angleIn(parseFloat(el.tyaw.value) || 0)
     );
   }
   return target;
@@ -833,6 +1036,32 @@ function init() {
     el.scene.render();
   });
   $('stepTestBtn').addEventListener('click', runStepTest);
+  $('autoTuneBtn').addEventListener('click', () => autoTuneSelected(false));
+  $('autoTuneAllBtn').addEventListener('click', () => autoTuneSelected(true));
+  $('findWorkspace').addEventListener('click', () => {
+    el.wsSamples.textContent = 'sampling';
+    setTimeout(() => {
+      state.workspaceSamples = 40000;
+      buildWorkspaceTable(40000);
+      el.controlResult.className = 'ik-result';
+      el.controlResult.textContent = 'Workspace sampled with 40000 poses: outer radius ' +
+        lengthText(state.workspace.radiusMax) + ', height ' + lengthText(state.workspace.zMin) +
+        ' to ' + lengthText(state.workspace.zMax) + '.';
+    }, 20);
+  });
+  ['unitLength', 'unitAngle'].forEach((id) => {
+    const select = $(id);
+    if (!select) return;
+    select.value = id === 'unitLength' ? UNITS.length : UNITS.angle;
+    select.addEventListener('change', () => {
+      if (id === 'unitLength') UNITS.length = select.value;
+      else UNITS.angle = select.value;
+      refreshUnits();
+      el.controlResult.className = 'ik-result';
+      el.controlResult.textContent = 'Units: lengths in ' + UNITS.length + ', angles in ' + UNITS.angle + '.';
+    });
+  });
+  setupCustomArm();
 
   window.addEventListener('resize', () => {
     el.scene.resize();

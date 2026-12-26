@@ -53,8 +53,19 @@ export class StepPlot {
     let low = Infinity;
     let high = -Infinity;
     for (const sample of history) {
+      if (!Number.isFinite(sample.actual) || !Number.isFinite(sample.setpoint)) continue;
       low = Math.min(low, sample.actual, sample.setpoint);
       high = Math.max(high, sample.actual, sample.setpoint);
+    }
+    if (!Number.isFinite(low) || !Number.isFinite(high)) {
+      low = 0;
+      high = 1;
+    }
+    // A fixed window around the step keeps a runaway trace from stretching the
+    // axis until the useful part is a flat line.
+    if (Array.isArray(options.bounds) && options.bounds.length === 2) {
+      low = Math.min(low, options.bounds[0]);
+      high = Math.max(high, options.bounds[1]);
     }
     const range = Math.max(1e-3, high - low);
     low -= range * 0.15;

@@ -10,7 +10,7 @@
   <meta property="og:title" content="Robot Kinematics Studio">
   <meta property="og:description" content="Forward and inverse kinematics for four arm types, with DH tables, workspace bounds, a live 3D simulation, 2D projections and a PID position loop per joint.">
   <meta property="og:image" content="screenshots/robot-spherical6.png">
-  <link rel="stylesheet" href="assets/style.css?v=1.7.0">
+  <link rel="stylesheet" href="assets/style.css?v=1.8.0">
 </head>
 <body>
   <header class="topbar">
@@ -22,7 +22,7 @@
       </div>
     </div>
     <nav class="topnav">
-      <span class="build" id="buildVersion">v1.7.0</span>
+      <span class="build" id="buildVersion">v1.8.0</span>
       <a href="https://github.com/DarkDevill1/robot-kinematics" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </header>
@@ -57,6 +57,8 @@
         </div>
         <div class="ik-actions">
           <button type="button" class="ghost small" id="applyAllGains">Copy gains to all</button>
+          <button type="button" class="ghost small" id="autoTuneBtn">Auto-tune</button>
+          <button type="button" class="ghost small" id="autoTuneAllBtn">Auto-tune all</button>
           <button type="button" class="primary small" id="stepTestBtn">Step test</button>
         </div>
         <p class="ik-result" id="controlResult"></p>
@@ -66,6 +68,29 @@
         <h2>Presets</h2>
         <div class="presets" id="presets"></div>
         <button type="button" class="ghost small full" id="resetJoints">Reset to home pose</button>
+      </section>
+
+      <section>
+        <h2>Custom arm</h2>
+        <p class="hint">Type your own four axis SCARA and run the whole test on it: workspace, gains and a step response.</p>
+        <div class="field">
+          <label for="customOrder">Joint order</label>
+          <select id="customOrder">
+            <option value="RRRP">R R R P</option>
+            <option value="RRPR">R R P R</option>
+            <option value="RPRR">R P R R</option>
+            <option value="PRRR">P R R R</option>
+          </select>
+        </div>
+        <div class="custom-grid">
+          <label>Link 1<input type="number" id="customA1" step="0.01" value="0.5"></label>
+          <label>Link 2<input type="number" id="customA2" step="0.01" value="0.4"></label>
+          <label>Link 3<input type="number" id="customA3" step="0.01" value="0.25"></label>
+          <label>Slide min<input type="number" id="customSlideMin" step="0.01" value="-0.35"></label>
+          <label>Slide max<input type="number" id="customSlideMax" step="0.01" value="0.35"></label>
+        </div>
+        <button type="button" class="primary small full" id="buildCustom">Build arm and run test</button>
+        <p class="ik-result" id="customResult"></p>
       </section>
 
       <section class="ik-section">
@@ -171,6 +196,10 @@
 
       <div class="panel dh">
         <h2>DH parameters</h2>
+        <div class="units-row">
+          <label for="unitLength">Length <select id="unitLength"><option value="m">m</option><option value="cm">cm</option><option value="mm">mm</option></select></label>
+          <label for="unitAngle">Angle <select id="unitAngle"><option value="deg">deg</option><option value="rad">rad</option></select></label>
+        </div>
         <table class="data-table" id="dhTable">
           <colgroup>
             <col class="col-joint"><col class="col-type"><col class="col-a"><col class="col-alpha"><col class="col-d">
@@ -182,6 +211,7 @@
         </table>
         <p class="hint">Edit a value to rebuild the arm. R is revolute, P is prismatic.</p>
         <button type="button" class="ghost small full" id="resetDh">Restore default table</button>
+        <p class="hint">Edits apply as you type. Lengths and angles follow the unit selectors above.</p>
       </div>
 
       <div class="panel workspace">
@@ -195,16 +225,17 @@
             <tr><th>Sampled poses</th><td id="wsSamples">-</td></tr>
           </tbody>
         </table>
-        <p class="hint">Envelope from sampling the joint limits, drawn in the 3D view as a wireframe.</p>
+        <button type="button" class="ghost small full" id="findWorkspace">Find workspace (40k poses)</button>
+        <p class="hint">Envelope from sampling the joint limits, drawn in the 3D view as a wireframe. Find workspace samples it again with 40000 poses.</p>
       </div>
     </section>
   </main>
 
   <footer>
     <span>Everything runs in the browser. Standard Denavit-Hartenberg convention, lengths in metres, angles in degrees on screen.</span>
-    <span class="build" id="footerBuild">build v1.7.0</span>
+    <span class="build" id="footerBuild">build v1.8.0</span>
   </footer>
 
-  <script type="module" src="assets/app.js?v=1.7.0"></script>
+  <script type="module" src="assets/app.js?v=1.8.0"></script>
 </body>
 </html>

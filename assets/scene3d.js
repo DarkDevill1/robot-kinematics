@@ -5,7 +5,7 @@
  * The scene is lit for clarity: a key light with shadows, a cool fill, a rim
  * light, and a ground plane so the arm sits in space instead of floating.
  */
-import * as THREE from '../vendor/three.module.min.js?v=1.3.0';
+import * as THREE from '../vendor/three.module.min.js?v=1.4.0';
 
 const Z_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 
@@ -97,7 +97,15 @@ export class RobotView {
     this.group.add(this.toolPick);
     this.raycaster = new THREE.Raycaster();
     this.dragHooks = null;
-    this.externalPointer = null;
+    this.externalDrag = false;
+    this.sawPointer = false;
+    this.inputCounts = { pointer: 0, mouse: 0, touch: 0, wheel: 0 };
+    this.lastGesture = 'none';
+    this.onInput = null;
+    this.onCamera = null;
+    const params = new URLSearchParams(window.location.search);
+    const forced = params.get('input');
+    this.forceInput = forced === 'mouse' || forced === 'pointer' ? forced : null;
 
     this.trailPoints = 200;
     this.trailPositions = new Float32Array(this.trailPoints * 3);
@@ -441,6 +449,7 @@ export class RobotView {
   }
 
   updateCamera() {
+    if (this.onCamera) this.onCamera(this.orbit);
     const { theta, phi, radius, target } = this.orbit;
     this.camera.position.set(
       target.x + radius * Math.sin(phi) * Math.cos(theta),
@@ -491,10 +500,96 @@ export class RobotView {
     return [hit.x, -hit.z, hit.y];
   }
 
+  /** Count an input event and tell the page, so the readout can show it. */
+  noteInput(kind) {
+    if (this.inputCounts[kind] === undefined) this.inputCounts[kind] = 0;
+    this.inputCounts[kind] += 1;
+    if (this.onInput) this.onInput(this.inputCounts, this.lastGesture, this.inputMode());
+  }
+
+  inputMode() {
+    if (this.forceInput) return this.forceInput;
+    if (!window.PointerEvent) return 'mouse';
+    return this.sawPointer ? 'pointer' : 'mouse';
+  }
+
+  /** True when the mouse-event path should handle input. */
+  useMousePath() {
+    if (this.forceInput === 'mouse') return true;
+    if (this.forceInput === 'pointer') return false;
+    if (!window.PointerEvent) return true;
+    return !this.sawPointer;
+  }
+
+  /* One drag core, fed by pointer events, mouse events or touch events. */
+  startDrag(x, y, options = {}) {
+    const gesture = {
+      clientX: x,
+      clientY: y,
+      button: options.button || 0,
+      shiftKey: !!options.shiftKey,
+      pointerType: options.pointerType || 'mouse'
+    };
+    if (this.dragHooks && this.dragHooks.down && this.dragHooks.down(gesture)) {
+      this.externalDrag = true;
+      this.lastGesture = 'gripper drag';
+      this.noteInput('drag');
+      return true;
+    }
+    this.pointer.active = true;
+    this.pointer.mode = gesture.button === 2 || gesture.button === 1 || gesture.shiftKey ? 'pan' : 'rotate';
+    this.pointer.x = x;
+    this.pointer.y = y;
+    this.lastGesture = this.pointer.mode === 'pan' ? 'pan' : 'orbit';
+    this.noteInput('drag');
+    return false;
+  }
+
+  moveDrag(x, y) {
+    if (this.externalDrag) {
+      if (this.dragHooks && this.dragHooks.move) this.dragHooks.move({ clientX: x, clientY: y });
+      return;
+    }
+    if (!this.pointer.active) {
+      if (this.hoverHook) this.hoverHook({ clientX: x, clientY: y });
+      return;
+    }
+    const dx = x - this.pointer.x;
+    const dy = y - this.pointer.y;
+    this.pointer.x = x;
+    this.pointer.y = y;
+    if (this.pointer.mode === 'pan') {
+      const scale = this.orbit.radius * 0.0016;
+      this.orbit.target.x -= dx * scale * Math.cos(this.orbit.theta);
+      this.orbit.target.z += dx * scale * Math.sin(this.orbit.theta);
+      this.orbit.target.y += dy * scale;
+    } else {
+      this.orbit.theta -= dx * 0.008;
+      this.orbit.phi = Math.max(0.08, Math.min(Math.PI / 2 - 0.02, this.orbit.phi - dy * 0.008));
+    }
+    this.updateCamera();
+  }
+
+  endDrag() {
+    if (this.externalDrag) {
+      this.externalDrag = false;
+      if (this.dragHooks && this.dragHooks.up) this.dragHooks.up({});
+    }
+    this.pointer.active = false;
+  }
+
+  applyZoom(deltaY) {
+    const factor = Math.exp(deltaY * 0.0012);
+    this.orbit.radius = Math.max(0.35, Math.min(14, this.orbit.radius * factor));
+    this.lastGesture = 'zoom';
+    this.updateCamera();
+  }
+
   bindPointer() {
     const canvas = this.canvas;
     const pointers = new Map();
     let pinch = null;
+    let mouseDown = false;
 
     const startPinch = () => {
       const list = [...pointers.values()];
@@ -509,22 +604,18 @@ export class RobotView {
       this.pointer.active = false;
     };
 
+    /* --- pointer events: the normal path for mouse, pen and touch --- */
     canvas.addEventListener('pointerdown', (event) => {
+      this.noteInput('pointer');
+      if (this.forceInput === 'mouse') return;
+      this.sawPointer = true;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size === 2) {
         startPinch();
         return;
       }
       if (pointers.size > 2) return;
-      if (this.dragHooks && this.dragHooks.down && this.dragHooks.down(event)) {
-        this.externalPointer = event.pointerId;
-        if (event.cancelable) event.preventDefault();
-        return;
-      }
-      this.pointer.active = true;
-      this.pointer.mode = event.button === 2 || event.button === 1 || event.shiftKey ? 'pan' : 'rotate';
-      this.pointer.x = event.clientX;
-      this.pointer.y = event.clientY;
+      this.startDrag(event.clientX, event.clientY, event);
       try {
         canvas.setPointerCapture(event.pointerId);
       } catch (err) {
@@ -534,13 +625,11 @@ export class RobotView {
     });
 
     const endPointer = (event) => {
+      this.noteInput('pointer');
+      if (this.forceInput === 'mouse') return;
       pointers.delete(event.pointerId);
       if (pinch && pointers.size < 2) pinch = null;
-      if (this.externalPointer === event.pointerId) {
-        this.externalPointer = null;
-        if (this.dragHooks && this.dragHooks.up) this.dragHooks.up(event);
-      }
-      this.pointer.active = false;
+      this.endDrag();
       if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) {
         try {
           canvas.releasePointerCapture(event.pointerId);
@@ -556,6 +645,9 @@ export class RobotView {
     });
 
     canvas.addEventListener('pointermove', (event) => {
+      this.noteInput('pointer');
+      if (this.forceInput === 'mouse') return;
+      this.sawPointer = true;
       const tracked = pointers.get(event.pointerId);
       if (tracked) {
         tracked.x = event.clientX;
@@ -579,42 +671,101 @@ export class RobotView {
         this.orbit.target.y += dy * panScale;
         pinch.midX = midX;
         pinch.midY = midY;
+        this.lastGesture = 'pinch';
         this.updateCamera();
         return;
       }
 
-      if (this.externalPointer === event.pointerId && this.dragHooks && this.dragHooks.move) {
-        this.dragHooks.move(event);
+      this.moveDrag(event.clientX, event.clientY);
+    });
+
+    /* --- mouse events: the fallback, used when pointer events never arrive --- */
+    const onMouseDown = (event) => {
+      this.noteInput('mouse');
+      if (!this.useMousePath()) return;
+      if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
+      mouseDown = true;
+      this.startDrag(event.clientX, event.clientY, { button: event.button, shiftKey: event.shiftKey, pointerType: 'mouse' });
+      document.addEventListener('mousemove', onMouseMove);
+      document.addEventListener('mouseup', onMouseUp);
+      if (event.cancelable) event.preventDefault();
+    };
+
+    const onMouseMove = (event) => {
+      this.noteInput('mouse');
+      if (!this.useMousePath()) return;
+      if (mouseDown || this.externalDrag) this.moveDrag(event.clientX, event.clientY);
+      else if (this.hoverHook) this.hoverHook({ clientX: event.clientX, clientY: event.clientY });
+    };
+
+    const onMouseUp = () => {
+      this.noteInput('mouse');
+      mouseDown = false;
+      this.endDrag();
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+    };
+
+    canvas.addEventListener('mousedown', onMouseDown);
+    canvas.addEventListener('mousemove', onMouseMove);
+    canvas.addEventListener('mouseleave', () => {
+      if (!this.pointer.active && this.hoverHook) this.hoverHook(null);
+    });
+    document.addEventListener('mouseup', onMouseUp);
+
+    /* --- touch events: only for browsers without pointer events --- */
+    const touchCentre = (touches) => {
+      const [a, b] = touches;
+      return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+    };
+    let touchPinch = null;
+    canvas.addEventListener('touchstart', (event) => {
+      this.noteInput('touch');
+      if (window.PointerEvent) return;
+      if (event.touches.length >= 2) {
+        touchPinch = { ...touchCentre(event.touches), radius: this.orbit.radius };
+        this.pointer.active = false;
         return;
       }
+      const touch = event.touches[0];
+      this.startDrag(touch.clientX, touch.clientY, { pointerType: 'touch' });
+      if (event.cancelable) event.preventDefault();
+    }, { passive: false });
 
-      if (!this.pointer.active) {
-        if (this.hoverHook) this.hoverHook(event);
-        return;
+    canvas.addEventListener('touchmove', (event) => {
+      this.noteInput('touch');
+      if (window.PointerEvent) return;
+      if (event.touches.length >= 2 && touchPinch) {
+        const centre = touchCentre(event.touches);
+        if (touchPinch.distance > 1 && centre.distance > 1) {
+          this.orbit.radius = Math.max(0.35, Math.min(14, touchPinch.radius * (touchPinch.distance / centre.distance)));
+        }
+        const panScale = this.orbit.radius * 0.0016;
+        this.orbit.target.x -= (centre.x - touchPinch.x) * panScale * Math.cos(this.orbit.theta);
+        this.orbit.target.z += (centre.x - touchPinch.x) * panScale * Math.sin(this.orbit.theta);
+        this.orbit.target.y += (centre.y - touchPinch.y) * panScale;
+        touchPinch.x = centre.x;
+        touchPinch.y = centre.y;
+        this.updateCamera();
+      } else if (event.touches.length === 1) {
+        const touch = event.touches[0];
+        this.moveDrag(touch.clientX, touch.clientY);
       }
+      if (event.cancelable) event.preventDefault();
+    }, { passive: false });
 
-      const dx = event.clientX - this.pointer.x;
-      const dy = event.clientY - this.pointer.y;
-      this.pointer.x = event.clientX;
-      this.pointer.y = event.clientY;
-      if (this.pointer.mode === 'pan') {
-        const scale = this.orbit.radius * 0.0016;
-        this.orbit.target.x -= dx * scale * Math.cos(this.orbit.theta);
-        this.orbit.target.z += dx * scale * Math.sin(this.orbit.theta);
-        this.orbit.target.y += dy * scale;
-      } else {
-        this.orbit.theta -= dx * 0.008;
-        this.orbit.phi = Math.max(0.08, Math.min(Math.PI / 2 - 0.02, this.orbit.phi - dy * 0.008));
-      }
-      this.updateCamera();
+    canvas.addEventListener('touchend', (event) => {
+      this.noteInput('touch');
+      if (window.PointerEvent) return;
+      if (event.touches.length < 2) touchPinch = null;
+      if (event.touches.length === 0) this.endDrag();
     });
 
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
     canvas.addEventListener('wheel', (event) => {
+      this.noteInput('wheel');
       event.preventDefault();
-      const factor = Math.exp(event.deltaY * 0.0012);
-      this.orbit.radius = Math.max(0.35, Math.min(14, this.orbit.radius * factor));
-      this.updateCamera();
+      this.applyZoom(event.deltaY);
     }, { passive: false });
   }
 

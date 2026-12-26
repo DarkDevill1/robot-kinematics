@@ -243,10 +243,17 @@ The viewport takes the mouse directly, and the arm can be posed by hand.
 | Double click | Reframes the arm |
 | One finger on a touch screen | Orbits |
 | Two fingers | Pinch to zoom, slide to pan |
+| Arrow keys | Orbit left, right, up, down |
+| Plus and minus keys | Zoom in and out |
+| Azimuth, elevation and zoom sliders | Set the camera without any dragging |
 
 The cursor turns into a grab hand when it is over the gripper, so the handle is findable without reading the hint. Dragging the gripper writes the target position into the inverse kinematics fields as it moves, and if the PID loop is running the joints are driven to each new setpoint through their own loops rather than snapping.
 
 The build tag in the top right of the page, and again in the footer, names the version that is loaded, so a stale cached bundle is visible at a glance. Asset URLs carry the same version, so a new release is fetched instead of being served from cache.
+
+Input is handled in two layers. Pointer events are the normal path. If no pointer event ever arrives, the same drag core is driven by plain mouse events (mousedown on the canvas, mousemove and mouseup on the document, no pointer capture), and on browsers without pointer events one finger orbits while two fingers pinch and pan. Add `?input=mouse` or `?input=pointer` to the URL to force one path, which is the quickest way to tell a browser problem from a page problem.
+
+A small readout in the bottom right of the viewport counts the pointer, mouse and wheel events the page has received, names the path in use, shows the last gesture, and prints the browser's user agent string. If a screenshot shows zero events while the user is dragging, the browser is not delivering them; if it shows events but no movement, the page is at fault.
 
 ## Running it
 
@@ -298,6 +305,7 @@ Control (25):
 - Editing the DH table changes the geometry but not the joint limits.
 - The numeric IK fallback finds a solution, not necessarily the nearest one.
 - Links are drawn as capsules between joint origins: readable, not a CAD model.
+- The gripper drag works in a plane facing the camera, so the tool follows the pointer within that plane rather than in depth. Orbiting first picks the plane.
 - The workspace envelope is a sampled cylinder around the base axis, so it is the right shape for these four arms but would need the full point cloud for an arm with a non-convex reach, such as a wrist that can fold behind its own shoulder.
 - The gain columns are a second order estimate of one joint on its own. They ignore the coupling between joints, which the plant also ignores.
 

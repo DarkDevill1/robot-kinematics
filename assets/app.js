@@ -1,5 +1,5 @@
 /* Robot Kinematics Studio - interface logic. */
-import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.3.0';
+import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.4.0';
 import {
   forwardKinematics,
   solveIK,
@@ -9,11 +9,11 @@ import {
   distance,
   sampleWorkspace,
   estimateLoop
-} from './kinematics.js?v=1.3.0';
-import { RobotView } from './scene3d.js?v=1.3.0';
-import { PlanarView } from './views2d.js?v=1.3.0';
-import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.3.0';
-import { StepPlot } from './plot.js?v=1.3.0';
+} from './kinematics.js?v=1.4.0';
+import { RobotView } from './scene3d.js?v=1.4.0';
+import { PlanarView } from './views2d.js?v=1.4.0';
+import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.4.0';
+import { StepPlot } from './plot.js?v=1.4.0';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -36,7 +36,7 @@ const state = {
   needsRender: true
 };
 
-const BUILD = '1.3.0';
+const BUILD = '1.4.0';
 
 const el = {};
 
@@ -514,6 +514,70 @@ function simulationTick() {
 }
 
 
+
+/* ------------------------------------------------------------ camera controls */
+
+function syncCameraControls(orbit) {
+  if (!el.camAzimuth) return;
+  const azimuth = ((orbit.theta * RAD) % 360 + 360) % 360;
+  const elevation = 90 - orbit.phi * RAD;
+  el.camAzimuth.value = String(Math.round(azimuth));
+  el.camAzimuthOut.textContent = Math.round(azimuth) + ' deg';
+  el.camElevation.value = String(Math.round(elevation));
+  el.camElevationOut.textContent = Math.round(elevation) + ' deg';
+  el.camZoom.value = String(Math.round(orbit.radius * 100));
+  el.camZoomOut.textContent = fmt(orbit.radius, 2) + ' m';
+}
+
+function applyCameraControls() {
+  const azimuth = parseFloat(el.camAzimuth.value);
+  const elevation = parseFloat(el.camElevation.value);
+  const zoom = parseFloat(el.camZoom.value) / 100;
+  el.scene.orbit.theta = azimuth * DEG;
+  el.scene.orbit.phi = Math.max(0.05, Math.min(Math.PI / 2 - 0.02, (90 - elevation) * DEG));
+  el.scene.orbit.radius = Math.max(0.35, Math.min(14, zoom));
+  el.scene.updateCamera();
+  el.scene.render();
+  syncCameraControls(el.scene.orbit);
+}
+
+function setupCameraControls() {
+  el.camAzimuth = $('camAzimuth');
+  el.camElevation = $('camElevation');
+  el.camZoom = $('camZoom');
+  el.camAzimuthOut = $('camAzimuthOut');
+  el.camElevationOut = $('camElevationOut');
+  el.camZoomOut = $('camZoomOut');
+
+  [el.camAzimuth, el.camElevation, el.camZoom].forEach((input) => {
+    if (!input) return;
+    input.addEventListener('input', applyCameraControls);
+  });
+
+  el.scene.onCamera = syncCameraControls;
+  syncCameraControls(el.scene.orbit);
+
+  // Arrow keys orbit and + / - zoom, so the view is usable without any pointer.
+  window.addEventListener('keydown', (event) => {
+    const tag = event.target && event.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const orbit = el.scene.orbit;
+    let handled = true;
+    if (event.key === 'ArrowLeft') orbit.theta -= 0.08;
+    else if (event.key === 'ArrowRight') orbit.theta += 0.08;
+    else if (event.key === 'ArrowUp') orbit.phi = Math.max(0.05, orbit.phi - 0.06);
+    else if (event.key === 'ArrowDown') orbit.phi = Math.min(Math.PI / 2 - 0.02, orbit.phi + 0.06);
+    else if (event.key === '+' || event.key === '=') orbit.radius = Math.max(0.35, orbit.radius * 0.9);
+    else if (event.key === '-' || event.key === '_') orbit.radius = Math.min(14, orbit.radius * 1.1);
+    else handled = false;
+    if (!handled) return;
+    event.preventDefault();
+    el.scene.updateCamera();
+    el.scene.render();
+    syncCameraControls(orbit);
+  });
+}
+
 /* ------------------------------------------------------------ direct manipulation */
 
 let toolDragActive = false;
@@ -676,7 +740,18 @@ function init() {
   el.metrics = $('metrics');
 
   el.scene = new RobotView($('scene'));
+  el.inputMeter = $('inputMeter');
   setupSceneDrag();
+  setupCameraControls();
+  el.scene.onInput = (counts, gesture, mode) => {
+    if (!el.inputMeter) return;
+    el.inputMeter.textContent = 'input ' + mode + '  |  pointer ' + counts.pointer +
+      '  mouse ' + counts.mouse + '  wheel ' + counts.wheel + '  |  ' + gesture +
+      '  |  ' + (navigator.userAgent || 'no user agent');
+  };
+  if (el.inputMeter) {
+    el.inputMeter.textContent = 'input ' + el.scene.inputMode() + '  |  pointer 0  mouse 0  wheel 0  |  waiting  |  ' + (navigator.userAgent || 'no user agent');
+  }
   el.topView = new PlanarView($('topView'), 'top');
   el.sideView = new PlanarView($('sideView'), 'side');
   el.plot = new StepPlot($('plot'));

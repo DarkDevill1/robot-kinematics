@@ -458,11 +458,82 @@ function analyticSpherical6(robot, target) {
   return solutions;
 }
 
+
+/* --- SCARA family: three revolute joints about vertical axes plus one
+   prismatic joint, in each of the four orderings. The slide is vertical in all
+   four, so the planar chain carries the reach and the slide carries the height.
+   The redundant revolute in a three revolute chain is resolved by keeping the
+   tool pointing where it pointed at the seed. --- */
+
+function planarThreeToPoint(a1, a2, a3, x, y, toolAngle) {
+  const wristX = x - a3 * Math.cos(toolAngle);
+  const wristY = y - a3 * Math.sin(toolAngle);
+  return twoLinkAngles(wristX, wristY, a1, a2).map(([q1, q2]) => [q1, q2, toolAngle - q1 - q2]);
+}
+
+function toolAngles(seed, indexes, x, y) {
+  const sum = indexes.reduce((total, index) => total + (seed[index] || 0), 0);
+  const aimed = Math.atan2(y, x);
+  return Math.abs(sum - aimed) < 1e-12 ? [sum] : [sum, aimed];
+}
+
+function analyticScaraRRRP(robot, target, seed) {
+  const [x, y, z] = target.position;
+  const a1 = robot.dh[0].a;
+  const a2 = robot.dh[1].a;
+  const a3 = robot.dh[2].a;
+  const slide = z - robot.dh[3].d;
+  const out = [];
+  for (const tool of toolAngles(seed, [0, 1, 2], x, y)) {
+    for (const [q1, q2, q3] of planarThreeToPoint(a1, a2, a3, x, y, tool)) {
+      out.push([q1, q2, q3, slide]);
+    }
+  }
+  return out;
+}
+
+function analyticScaraRRPR(robot, target, seed) {
+  const [x, y, z] = target.position;
+  const a1 = robot.dh[0].a;
+  const a2 = robot.dh[1].a;
+  const slide = z - robot.dh[2].d;
+  const roll = seed[3] || 0;
+  return twoLinkAngles(x, y, a1, a2).map(([q1, q2]) => [q1, q2, slide, roll]);
+}
+
+function analyticScaraRPRR(robot, target, seed) {
+  const [x, y, z] = target.position;
+  const a1 = robot.dh[0].a;
+  const a3 = robot.dh[2].a;
+  const slide = z - robot.dh[1].d;
+  const roll = seed[3] || 0;
+  return twoLinkAngles(x, y, a1, a3).map(([q1, q3]) => [q1, slide, q3, roll]);
+}
+
+function analyticScaraPRRR(robot, target, seed) {
+  const [x, y, z] = target.position;
+  const a1 = robot.dh[1].a;
+  const a2 = robot.dh[2].a;
+  const a3 = robot.dh[3].a;
+  const lift = z - robot.dh[0].d;
+  const out = [];
+  for (const tool of toolAngles(seed, [1, 2, 3], x, y)) {
+    for (const [q2, q3, q4] of planarThreeToPoint(a1, a2, a3, x, y, tool)) {
+      out.push([lift, q2, q3, q4]);
+    }
+  }
+  return out;
+}
+
 const ANALYTIC = {
   planar2r: analyticPlanar2R,
   articulated3: analyticArticulated3,
   scara: analyticScara,
-  spherical6: analyticSpherical6
+  spherical6: analyticSpherical6,
+  scaraRRRP: analyticScaraRRRP,
+  scaraRRPR: analyticScaraRRPR,
+  scaraRPRR: analyticScaraRPRR,
+  scaraPRRR: analyticScaraPRRR
 };
 
 /**
@@ -490,7 +561,7 @@ export function solveIK(robot, target, options = {}) {
   const candidates = [];
   const solver = ANALYTIC[robot.ik];
   if (solver) {
-    for (const raw of solver(robot, target)) {
+    for (const raw of solver(robot, target, seed)) {
       const q = normalizeCandidate(robot, raw);
       const err = poseError(robot, q, target);
       const okPosition = err.position < 1e-6;

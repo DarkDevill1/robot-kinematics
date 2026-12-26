@@ -106,6 +106,106 @@ export const ROBOTS = [
     orientation: false
   },
   {
+    id: 'scara-rrrp',
+    name: 'SCARA RRRP',
+    short: 'SCARA RRRP',
+    ik: 'scaraRRRP',
+    description: 'Three revolute joints about vertical axes and the slide at the tool: the classic four axis SCARA. Three links carry the reach, so it reaches furthest of the four orderings.',
+    reach: 1.15,
+    baseHeight: 0,
+    color: '#f0b45a',
+    radius: { link: 0.05, joint: 0.07 },
+    dh: [
+      revolute('q1 (base)', -150 * DEG, 150 * DEG, { a: 0.5, alpha: 0 }),
+      revolute('q2 (shoulder)', -145 * DEG, 145 * DEG, { a: 0.4, alpha: 0 }),
+      revolute('q3 (elbow)', -150 * DEG, 150 * DEG, { a: 0.25, alpha: 0 }),
+      prismatic('q4 (Z)', -0.35, 0.35, { d: 0 })
+    ],
+    home: [0, 30 * DEG, -20 * DEG, 0.1],
+    presets: [
+      { name: 'Home', q: [0, 30 * DEG, -20 * DEG, 0.1] },
+      { name: 'Extended', q: [0, 0, 0, 0.15] },
+      { name: 'Tucked', q: [60 * DEG, 100 * DEG, -60 * DEG, -0.1] }
+    ],
+    target: [0.6, 0.4, 0.1],
+    orientation: false
+  },
+  {
+    id: 'scara-rrpr',
+    name: 'SCARA RRPR',
+    short: 'SCARA RRPR',
+    ik: 'scaraRRPR',
+    description: 'Two revolute joints, the slide, then a tool roll. The slide sits under the wrist, so the height is set before the last rotation and the tool spins without moving.',
+    reach: 0.9,
+    baseHeight: 0,
+    color: '#8ad7c1',
+    radius: { link: 0.05, joint: 0.07 },
+    dh: [
+      revolute('q1 (base)', -150 * DEG, 150 * DEG, { a: 0.5, alpha: 0 }),
+      revolute('q2 (shoulder)', -145 * DEG, 145 * DEG, { a: 0.4, alpha: 0 }),
+      prismatic('q3 (Z)', -0.35, 0.35, { d: 0 }),
+      revolute('q4 (tool roll)', -180 * DEG, 180 * DEG, { a: 0, alpha: 0 })
+    ],
+    home: [0, 30 * DEG, 0.05, 0],
+    presets: [
+      { name: 'Home', q: [0, 30 * DEG, 0.05, 0] },
+      { name: 'Extended', q: [0, 0, 0.15, 0] },
+      { name: 'Roll', q: [0, 30 * DEG, 0, 90 * DEG] }
+    ],
+    target: [0.5, 0.3, 0.1],
+    orientation: false
+  },
+  {
+    id: 'scara-rprr',
+    name: 'SCARA RPRR',
+    short: 'SCARA RPRR',
+    ik: 'scaraRPRR',
+    description: 'The slide comes second, right after the base, so the whole upper arm lifts with it. Two revolute joints carry the reach and the last joint rolls the tool.',
+    reach: 0.8,
+    baseHeight: 0,
+    color: '#a0b4ff',
+    radius: { link: 0.05, joint: 0.07 },
+    dh: [
+      revolute('q1 (base)', -150 * DEG, 150 * DEG, { a: 0.5, alpha: 0 }),
+      prismatic('q2 (Z)', -0.35, 0.35, { d: 0 }),
+      revolute('q3 (elbow)', -145 * DEG, 145 * DEG, { a: 0.3, alpha: 0 }),
+      revolute('q4 (tool roll)', -180 * DEG, 180 * DEG, { a: 0, alpha: 0 })
+    ],
+    home: [0, 0.05, 30 * DEG, 0],
+    presets: [
+      { name: 'Home', q: [0, 0.05, 30 * DEG, 0] },
+      { name: 'Extended', q: [0, 0.1, 0, 0] },
+      { name: 'Lift', q: [0, 0.3, 45 * DEG, 0] }
+    ],
+    target: [0.45, 0.3, 0.1],
+    orientation: false
+  },
+  {
+    id: 'scara-prrr',
+    name: 'SCARA PRRR',
+    short: 'SCARA PRRR',
+    ik: 'scaraPRRR',
+    description: 'The slide is the base itself, so the whole arm rises. Three revolute joints then work in the lifted plane, which is the arrangement of a gantry style SCARA.',
+    reach: 1.0,
+    baseHeight: 0,
+    color: '#ffa3a3',
+    radius: { link: 0.05, joint: 0.07 },
+    dh: [
+      prismatic('q1 (lift)', 0.05, 0.75, { d: 0 }),
+      revolute('q2 (base)', -150 * DEG, 150 * DEG, { a: 0.45, alpha: 0 }),
+      revolute('q3 (shoulder)', -145 * DEG, 145 * DEG, { a: 0.35, alpha: 0 }),
+      revolute('q4 (elbow)', -150 * DEG, 150 * DEG, { a: 0.2, alpha: 0 })
+    ],
+    home: [0.2, 0, 30 * DEG, -20 * DEG],
+    presets: [
+      { name: 'Home', q: [0.2, 0, 30 * DEG, -20 * DEG] },
+      { name: 'Low', q: [0.05, 0, 45 * DEG, -45 * DEG] },
+      { name: 'High', q: [0.5, 45 * DEG, 30 * DEG, 0] }
+    ],
+    target: [0.5, 0.35, 0.3],
+    orientation: false
+  },
+  {
     id: 'spherical6',
     name: '6-DOF Spherical Wrist',
     short: '6R arm',

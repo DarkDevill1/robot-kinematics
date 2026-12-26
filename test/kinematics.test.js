@@ -252,6 +252,57 @@ const stiffEstimate = estimateLoop({ kp: 30, ki: 6, kd: 0 }, DEFAULT_PLANT);
 check('removing Kd lowers the damping ratio', stiffEstimate.zeta < estimate.zeta, String(stiffEstimate.zeta));
 check('removing Kd raises the predicted overshoot', stiffEstimate.overshoot > estimate.overshoot * 2, String(stiffEstimate.overshoot));
 
+
+// --- SCARA family: the four orderings of three revolute plus one prismatic ----
+const scaraFamily = ['scara-rrrp', 'scara-rrpr', 'scara-rprr', 'scara-prrr'].map(getRobot);
+check('the SCARA family has four orderings', scaraFamily.length === 4 && scaraFamily.every(Boolean));
+
+const rrrpFk = forwardKinematics(getRobot('scara-rrrp'), [0, 30 * DEG, -20 * DEG, 0.1]);
+close('RRRP hand-worked x', rrrpFk.ee.position[0], 1.0926, 5e-4);
+close('RRRP hand-worked y', rrrpFk.ee.position[1], 0.2434, 5e-4);
+close('RRRP hand-worked z', rrrpFk.ee.position[2], 0.1, 1e-9);
+
+const rrprFk = forwardKinematics(getRobot('scara-rrpr'), [0, 30 * DEG, 0.05, 0]);
+close('RRPR hand-worked x', rrprFk.ee.position[0], 0.8464, 5e-4);
+close('RRPR hand-worked y', rrprFk.ee.position[1], 0.2, 5e-4);
+close('RRPR hand-worked z', rrprFk.ee.position[2], 0.05, 1e-9);
+
+const rprrFk = forwardKinematics(getRobot('scara-rprr'), [0, 0.05, 30 * DEG, 0]);
+close('RPRR hand-worked x', rprrFk.ee.position[0], 0.7598, 5e-4);
+close('RPRR hand-worked y', rprrFk.ee.position[1], 0.15, 5e-4);
+close('RPRR hand-worked z', rprrFk.ee.position[2], 0.05, 1e-9);
+
+const prrrFk = forwardKinematics(getRobot('scara-prrr'), [0.2, 0, 30 * DEG, -20 * DEG]);
+close('PRRR hand-worked x', prrrFk.ee.position[0], 0.9501, 5e-4);
+close('PRRR hand-worked y', prrrFk.ee.position[1], 0.2097, 5e-4);
+close('PRRR hand-worked z', prrrFk.ee.position[2], 0.2, 1e-9);
+
+for (const robot of scaraFamily) {
+  let worst = 0;
+  let misses = 0;
+  let numeric = 0;
+  for (let i = 0; i < 200; i++) {
+    const q = randomJoints(robot);
+    const fk = forwardKinematics(robot, q);
+    const result = solveIK(robot, { position: fk.ee.position, rotation: null }, { seed: q });
+    if (!result.ok) {
+      misses++;
+      continue;
+    }
+    if (result.solver !== 'analytic') numeric++;
+    worst = Math.max(worst, distance(forwardKinematics(robot, result.q).ee.position, fk.ee.position));
+  }
+  check(robot.id + ' round trips through the closed form', misses === 0 && numeric === 0, misses + ' misses, ' + numeric + ' numeric');
+  check(robot.id + ' round trip error is tiny', worst < 1e-9, String(worst));
+
+  const space = sampleWorkspace(robot, 2000);
+  check(robot.id + ' workspace stays inside its links', space.radiusMax <= robot.reach + 1e-3, space.radiusMax + ' vs ' + robot.reach);
+  check(robot.id + ' workspace has a height range', space.zMax - space.zMin > 0.1, JSON.stringify(space));
+}
+
+const reaches = scaraFamily.map((robot) => Number(sampleWorkspace(robot, 2000).radiusMax.toFixed(2)));
+check('every ordering has its own reach', new Set(reaches).size === 4, reaches.join(', '));
+
 if (failures) {
   console.error('\n' + failures + ' of ' + checks + ' checks failed');
   process.exit(1);

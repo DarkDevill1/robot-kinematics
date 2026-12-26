@@ -8,7 +8,7 @@ Live: https://darkdevill1.github.io/robot-kinematics/
 
 ## What it does
 
-- Four arms: a 2-DOF planar arm, a 3-DOF articulated arm, a SCARA arm (two revolute plus a prismatic Z), and a 6-DOF arm with a spherical wrist.
+- Eight arms: a 2-DOF planar arm, a 3-DOF articulated arm, a three axis SCARA, the four orderings of a four axis SCARA (PRRR, RPRR, RRPR, RRRP), and a 6-DOF arm with a spherical wrist.
 - Forward kinematics from joint angles, in the standard Denavit-Hartenberg convention.
 - Inverse kinematics from a target position, plus a target orientation for the 6-DOF arm. Closed-form solutions for all four arms, with a damped least-squares solver as a fallback.
 - A PID position loop per joint on a joint model with inertia, friction, a load, torque limits, an encoder and a controller deadband. Turn it on and the sliders become setpoints.
@@ -29,11 +29,78 @@ Live: https://darkdevill1.github.io/robot-kinematics/
 | Planar 2R | 2 revolute, one plane | Triangle (cosine rule), elbow up and elbow down |
 | Articulated 3R | base yaw plus two revolute | Base angle from the target azimuth, then the same triangle in the radial plane |
 | SCARA | 2 revolute plus 1 prismatic | Triangle in the XY plane, height straight from the target |
+| SCARA RRRP | 3 revolute plus 1 prismatic, slide at the tool | Three link triangle with the tool direction held from the current pose, height from the slide |
+| SCARA RRPR | 2 revolute, slide, tool roll | Two link triangle, height from the slide, roll free |
+| SCARA RPRR | revolute, slide, revolute, tool roll | Two link triangle across joints 1 and 3, height from the slide |
+| SCARA PRRR | slide as the base lift, then 3 revolute | Lift first, then the same three link triangle |
 | 6R spherical wrist | 6 revolute | Wrist centre, then the first three joints from a triangle, then ZYZ angles for the wrist |
 
 ![Planar 2R](screenshots/robot-planar2r.png)
 ![Articulated 3R](screenshots/robot-articulated3.png)
 ![SCARA](screenshots/robot-scara.png)
+
+## The SCARA family
+
+A four axis SCARA is three revolute joints about vertical axes plus one prismatic
+joint. The order of those four joints is a real design choice: it decides which
+joints shape the planar chain, where the vertical slide sits, and how far the arm
+reaches. All four orderings are in the app, each with its own DH table, joint
+limits, closed form inverse kinematics, workspace sample and gains table.
+
+| Ordering | Joints | Links (m) | Slide (m) | Reach | Height range |
+| --- | --- | --- | --- | --- | --- |
+| RRRP | R, R, R, P | 0.50, 0.40, 0.25 | at the tool, plus or minus 0.35 | 1.150 m | -0.350 to 0.350 m |
+| RRPR | R, R, P, R | 0.50, 0.40, tool roll | under the wrist, plus or minus 0.35 | 0.900 m | -0.350 to 0.350 m |
+| RPRR | R, P, R, R | 0.50, 0.30, tool roll | right after the base, plus or minus 0.35 | 0.800 m | -0.350 to 0.350 m |
+| PRRR | P, R, R, R | 0.45, 0.35, 0.20 | the base lift, 0.05 to 0.75 | 1.000 m | 0.050 to 0.750 m |
+
+The reach column is the outer radius the workspace sampler reports, and it follows
+the links: RRRP puts three links in the plane, RRPR two plus a roll that moves
+nothing, RPRR two shorter links, and PRRR three links on a base that lifts, so its
+whole envelope sits above the floor.
+
+The redundant joint. A three revolute planar chain has one more joint than a
+position needs. The solver keeps the tool pointing where it pointed at the current
+pose, pulls the target back along that direction by the last link, and solves the
+remaining two link triangle in closed form. Change the pose and the branch changes
+with it, which is what makes dragging the arm feel continuous.
+
+### Worked examples
+
+Each is also asserted in the test suite.
+
+**RRRP** at q = (0, 30, -20, 0.1):
+
+```
+x = 0.50 + 0.40 cos30 + 0.25 cos10 = 0.5000 + 0.3464 + 0.2462 = 1.0926 m
+y = 0.40 sin30 + 0.25 sin10        = 0.2000 + 0.0434        = 0.2434 m
+z = 0.1 m
+```
+
+**RRPR** at q = (0, 30, 0.05, 0):
+
+```
+x = 0.50 + 0.40 cos30 = 0.8464 m
+y = 0.40 sin30        = 0.2000 m
+z = 0.05 m
+```
+
+**RPRR** at q = (0, 0.05, 30, 0):
+
+```
+x = 0.50 + 0.30 cos30 = 0.7598 m
+y = 0.30 sin30        = 0.1500 m
+z = 0.05 m
+```
+
+**PRRR** at q = (0.2, 0, 30, -20):
+
+```
+x = 0.45 + 0.35 cos30 + 0.20 cos10 = 0.4500 + 0.3031 + 0.1970 = 0.9501 m
+y = 0.35 sin30 + 0.20 sin10        = 0.1750 + 0.0347        = 0.2097 m
+z = 0.2 m
+```
+
 
 ## Forward kinematics
 
@@ -281,9 +348,9 @@ node test/kinematics.test.js
 node test/control.test.js
 ```
 
-136 checks, no dependencies.
+174 checks, no dependencies.
 
-Kinematics (111):
+Kinematics (149):
 
 - forward kinematics against the hand-worked examples above;
 - the spherical wrist really is spherical: the last three axes meet at one point and the tool offset equals `d6`;
@@ -294,7 +361,8 @@ Kinematics (111):
 - unreachable targets refused;
 - Euler angle round trips and rotation matrix orthonormality;
 - the workspace sampler against the link lengths: the planar outer radius equals 0.60 + 0.45, the SCARA height span equals the prismatic travel, the 6R envelope stays inside its links, and two runs of the sampler give identical numbers;
-- the gain estimate against the closed forms for wn, zeta and the overshoot, and the expected direction when Kd is removed.
+- the gain estimate against the closed forms for wn, zeta and the overshoot, and the expected direction when Kd is removed;
+- the four SCARA orderings: a hand-worked forward kinematics example each, 200 random poses per ordering round-tripped through the closed form with error under 1e-9 m and no fallback to the numeric solver, and four different outer radii, so no ordering is a copy of another.
 
 Control (25):
 
@@ -313,6 +381,7 @@ Control (25):
 - The numeric IK fallback finds a solution, not necessarily the nearest one.
 - Links are drawn as capsules between joint origins: readable, not a CAD model.
 - The gripper drag works in a plane facing the camera, so the tool follows the pointer within that plane rather than in depth. Orbiting first picks the plane.
+- The four SCARA orderings share one vertical slide axis, as real SCARA arms do. Their workspaces differ because the links differ, not because the slide points somewhere else.
 - The workspace envelope is a sampled cylinder around the base axis, so it is the right shape for these four arms but would need the full point cloud for an arm with a non-convex reach, such as a wrist that can fold behind its own shoulder.
 - The gain columns are a second order estimate of one joint on its own. They ignore the coupling between joints, which the plant also ignores.
 

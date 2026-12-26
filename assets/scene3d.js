@@ -5,7 +5,7 @@
  * The scene is lit for clarity: a key light with shadows, a cool fill, a rim
  * light, and a ground plane so the arm sits in space instead of floating.
  */
-import * as THREE from '../vendor/three.module.min.js?v=1.6.0';
+import * as THREE from '../vendor/three.module.min.js?v=1.7.0';
 
 const Z_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 

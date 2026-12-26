@@ -371,7 +371,7 @@ export class RobotView {
         worst = Math.max(worst, Math.abs(projected.x), Math.abs(projected.y));
       }
       if (!Number.isFinite(worst) || worst < 1e-6) break;
-      distance *= worst / 0.78;
+      distance *= worst / 0.86;
     }
     this.orbit.radius = Math.min(18, Math.max(0.4, distance));
     this.updateCamera();

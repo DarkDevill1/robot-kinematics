@@ -1,5 +1,5 @@
 /* Robot Kinematics Studio - interface logic. */
-import { ROBOTS, getRobot, cloneRobot } from './robots.js';
+import { ROBOTS, getRobot, cloneRobot } from './robots.js?v=1.3.0';
 import {
   forwardKinematics,
   solveIK,
@@ -9,11 +9,11 @@ import {
   distance,
   sampleWorkspace,
   estimateLoop
-} from './kinematics.js';
-import { RobotView } from './scene3d.js';
-import { PlanarView } from './views2d.js';
-import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js';
-import { StepPlot } from './plot.js';
+} from './kinematics.js?v=1.3.0';
+import { RobotView } from './scene3d.js?v=1.3.0';
+import { PlanarView } from './views2d.js?v=1.3.0';
+import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js?v=1.3.0';
+import { StepPlot } from './plot.js?v=1.3.0';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -35,6 +35,8 @@ const state = {
   lastSolver: 'ready',
   needsRender: true
 };
+
+const BUILD = '1.3.0';
 
 const el = {};
 
@@ -511,6 +513,75 @@ function simulationTick() {
   if (state.stepTest && state.simTime - state.stepTest.from > 2.6) reportStepMetrics();
 }
 
+
+/* ------------------------------------------------------------ direct manipulation */
+
+let toolDragActive = false;
+
+function clampToWorkspace(point) {
+  const workspace = state.workspace;
+  if (!workspace) return point;
+  const maxRadius = workspace.radiusMax * 0.98;
+  const minRadius = Math.max(0, workspace.radiusMin);
+  const radius = Math.hypot(point[0], point[1]);
+  let scale = 1;
+  if (radius > maxRadius && radius > 1e-6) scale = maxRadius / radius;
+  else if (radius < minRadius && radius > 1e-6) scale = minRadius / radius;
+  const z = Math.min(workspace.zMax, Math.max(workspace.zMin, point[2]));
+  return [point[0] * scale, point[1] * scale, z];
+}
+
+/** Move the tool to a point in robot space while the gripper is dragged. */
+function dragToolTo(point) {
+  const clamped = clampToWorkspace(point);
+  const result = solveIK(state.robot, { position: clamped, rotation: null }, { seed: state.q });
+  if (!result.ok) return;
+  if (state.controlEnabled) {
+    setAllSetpoints(result.q);
+  } else {
+    state.q = result.q.slice();
+  }
+  setTargetInputs(clamped, null);
+  state.lastSolver = 'dragged';
+  update();
+}
+
+function setupSceneDrag() {
+  el.scene.dragHooks = {
+    down(event) {
+      if (event.pointerType === 'mouse' && event.button !== 0) return false;
+      if (!el.scene.pickTool(event.clientX, event.clientY)) return false;
+      toolDragActive = true;
+      el.scene.beginToolDrag();
+      el.scene.canvas.style.cursor = 'grabbing';
+      return true;
+    },
+    move(event) {
+      if (!toolDragActive) return false;
+      const point = el.scene.toolDragRobotPoint(event.clientX, event.clientY);
+      if (point) dragToolTo(point);
+      return true;
+    },
+    up() {
+      if (!toolDragActive) return false;
+      toolDragActive = false;
+      el.scene.canvas.style.cursor = '';
+      return true;
+    }
+  };
+
+  // A grabbing cursor over the gripper makes the interaction findable.
+  el.scene.hoverHook = (event) => {
+    const canvas = el.scene.canvas;
+    if (toolDragActive) {
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+    if (event && el.scene.pickTool(event.clientX, event.clientY)) canvas.style.cursor = 'grab';
+    else canvas.style.cursor = '';
+  };
+}
+
 /* ---------------------------------------------------------------- kinematics */
 
 function readTarget() {
@@ -605,6 +676,7 @@ function init() {
   el.metrics = $('metrics');
 
   el.scene = new RobotView($('scene'));
+  setupSceneDrag();
   el.topView = new PlanarView($('topView'), 'top');
   el.sideView = new PlanarView($('sideView'), 'side');
   el.plot = new StepPlot($('plot'));
@@ -699,7 +771,7 @@ function init() {
   selectRobot(start);
 
   // Small handle for debugging and for scripted checks in a headless browser.
-  window.__studio = { state, scene: el.scene };
+  window.__studio = { state, scene: el.scene, version: BUILD };
 
   setInterval(simulationTick, 16);
 }

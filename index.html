@@ -10,7 +10,7 @@
   <meta property="og:title" content="Robot Kinematics Studio">
   <meta property="og:description" content="Forward and inverse kinematics for four arm types, with DH tables, workspace bounds, a live 3D simulation, 2D projections and a PID position loop per joint.">
   <meta property="og:image" content="screenshots/robot-spherical6.png">
-  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/style.css?v=1.3.0">
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,7 @@
       </div>
     </div>
     <nav class="topnav">
+      <span class="build" id="buildVersion">v1.3.0</span>
       <a href="https://github.com/DarkDevill1/robot-kinematics" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </header>
@@ -104,7 +105,7 @@
             </div>
           </div>
         </div>
-        <p class="canvas-hint">Drag to orbit, scroll to zoom, shift-drag or right-drag to pan, double click to fit. Positions in metres, angles in degrees.</p>
+        <p class="canvas-hint">Drag the gripper to move the arm with the mouse. Drag anywhere else to orbit, scroll to zoom, shift-drag or right-drag to pan, double click to fit. Positions in metres, angles in degrees.</p>
         <div class="readouts">
           <div class="readout"><span class="label">Tool position</span><span class="value" id="readPosition"></span></div>
           <div class="readout"><span class="label">Tool orientation</span><span class="value" id="readOrientation"></span></div>
@@ -189,8 +190,9 @@
 
   <footer>
     <span>Everything runs in the browser. Standard Denavit-Hartenberg convention, lengths in metres, angles in degrees on screen.</span>
+    <span class="build" id="footerBuild">build v1.3.0</span>
   </footer>
 
-  <script type="module" src="assets/app.js"></script>
+  <script type="module" src="assets/app.js?v=1.3.0"></script>
 </body>
 </html>

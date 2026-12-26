@@ -14,7 +14,8 @@ Live: https://darkdevill1.github.io/robot-kinematics/
 - A PID position loop per joint on a joint model with inertia, friction, a load, torque limits, an encoder and a controller deadband. Turn it on and the sliders become setpoints.
 - A step test per joint with rise time, overshoot, settling time and steady-state error measured from the trace.
 - A load torque slider, so you can watch the loop fight a heavier disturbance.
-- 3D view under full mouse control: drag to orbit, wheel to zoom, shift-drag or right-drag to pan, double click to reframe. Zoom in, zoom out, Fit and Reset buttons sit in the corner of the viewport. Joint axes, tool frame, tool trail and shadows. Top and side projections from the same joint positions.
+- 3D view under full mouse control, and the arm itself can be dragged: grab the gripper and the arm follows the mouse through its inverse kinematics. Drag anywhere else to orbit, wheel to zoom, shift-drag or right-drag to pan, double click to reframe. Zoom in, zoom out, Fit and Reset buttons sit in the corner of the viewport. Joint axes, tool frame, tool trail and shadows. Top and side projections from the same joint positions.
+- The same gestures on a touch screen: one finger orbits, two fingers pinch to zoom and slide to pan.
 - A workspace envelope sampled from the joint limits, drawn as a wireframe in the 3D view and summarised in a table: outer radius, inner radius, height range, vertical span.
 - A joint gains table with Kp, Ki and Kd editable in place, next to the loop parameters they imply: natural frequency, damping ratio and predicted overshoot.
 - DH table per arm, editable: change a link length or an angle and the arm rebuilds and the camera reframes.
@@ -228,6 +229,24 @@ also why the two experiments in the section above use Ki and Kd separately.
 Clicking a row selects that joint for the step test, so the table and the plot stay
 in step. The load torque slider feeds the same constant disturbance into every
 joint: raise it with Ki at zero and the steady-state droop grows with it.
+
+## Controls
+
+The viewport takes the mouse directly, and the arm can be posed by hand.
+
+| Gesture | What it does |
+| --- | --- |
+| Drag the gripper | Moves the tool to the pointer through inverse kinematics, clamped to the workspace |
+| Drag anywhere else | Orbits the camera |
+| Scroll wheel | Zooms |
+| Shift-drag, middle-drag or right-drag | Pans the camera |
+| Double click | Reframes the arm |
+| One finger on a touch screen | Orbits |
+| Two fingers | Pinch to zoom, slide to pan |
+
+The cursor turns into a grab hand when it is over the gripper, so the handle is findable without reading the hint. Dragging the gripper writes the target position into the inverse kinematics fields as it moves, and if the PID loop is running the joints are driven to each new setpoint through their own loops rather than snapping.
+
+The build tag in the top right of the page, and again in the footer, names the version that is loaded, so a stale cached bundle is visible at a glance. Asset URLs carry the same version, so a new release is fetched instead of being served from cache.
 
 ## Running it
 

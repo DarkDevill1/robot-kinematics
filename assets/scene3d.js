@@ -5,7 +5,7 @@
  * The scene is lit for clarity: a key light with shadows, a cool fill, a rim
  * light, and a ground plane so the arm sits in space instead of floating.
  */
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from '../vendor/three.module.min.js?v=1.3.0';
 
 const Z_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 
@@ -88,6 +88,16 @@ export class RobotView {
     this.toolFrame = new THREE.Group();
     this.group.add(this.toolFrame);
     this.buildTool();
+
+    // Invisible handle on the tool tip so the gripper can be grabbed and dragged.
+    this.toolPick = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 12, 8),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    this.group.add(this.toolPick);
+    this.raycaster = new THREE.Raycaster();
+    this.dragHooks = null;
+    this.externalPointer = null;
 
     this.trailPoints = 200;
     this.trailPositions = new Float32Array(this.trailPoints * 3);
@@ -388,6 +398,7 @@ export class RobotView {
       0, 0, 0, 1
     );
     this.toolFrame.matrix.decompose(this.toolFrame.position, this.toolFrame.quaternion, this.toolFrame.scale);
+    if (this.toolPick) this.toolPick.position.fromArray(fk.ee.position);
 
     this.pushTrail(fk.ee.position);
   }
@@ -446,21 +457,142 @@ export class RobotView {
     else this.updateCamera();
   }
 
+  /** Normalised device coordinates for a client point on the canvas. */
+  pointerNdc(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    return new THREE.Vector2(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+    );
+  }
+
+  /** True when the pointer is over the tool handle. */
+  pickTool(clientX, clientY) {
+    if (!this.toolPick) return false;
+    this.raycaster.setFromCamera(this.pointerNdc(clientX, clientY), this.camera);
+    return this.raycaster.intersectObject(this.toolPick, false).length > 0;
+  }
+
+  /** Start a tool drag on the plane through the tool that faces the camera. */
+  beginToolDrag() {
+    this.dragPlanePoint = new THREE.Vector3();
+    this.toolPick.getWorldPosition(this.dragPlanePoint);
+  }
+
+  /** World point under the pointer on the drag plane, as a robot-space position. */
+  toolDragRobotPoint(clientX, clientY) {
+    if (!this.dragPlanePoint) return null;
+    this.raycaster.setFromCamera(this.pointerNdc(clientX, clientY), this.camera);
+    const normal = new THREE.Vector3();
+    this.camera.getWorldDirection(normal);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, this.dragPlanePoint);
+    const hit = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null;
+    return [hit.x, -hit.z, hit.y];
+  }
+
   bindPointer() {
     const canvas = this.canvas;
+    const pointers = new Map();
+    let pinch = null;
+
+    const startPinch = () => {
+      const list = [...pointers.values()];
+      if (list.length < 2) return;
+      const [a, b] = list;
+      pinch = {
+        distance: Math.hypot(a.x - b.x, a.y - b.y),
+        radius: this.orbit.radius,
+        midX: (a.x + b.x) / 2,
+        midY: (a.y + b.y) / 2
+      };
+      this.pointer.active = false;
+    };
+
     canvas.addEventListener('pointerdown', (event) => {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size === 2) {
+        startPinch();
+        return;
+      }
+      if (pointers.size > 2) return;
+      if (this.dragHooks && this.dragHooks.down && this.dragHooks.down(event)) {
+        this.externalPointer = event.pointerId;
+        if (event.cancelable) event.preventDefault();
+        return;
+      }
       this.pointer.active = true;
-      this.pointer.mode = event.button === 2 || event.shiftKey ? 'pan' : 'rotate';
+      this.pointer.mode = event.button === 2 || event.button === 1 || event.shiftKey ? 'pan' : 'rotate';
       this.pointer.x = event.clientX;
       this.pointer.y = event.clientY;
-      canvas.setPointerCapture(event.pointerId);
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch (err) {
+        // Pointer capture is a nicety; the drag works without it.
+      }
+      if (event.cancelable) event.preventDefault();
     });
-    canvas.addEventListener('pointerup', (event) => {
+
+    const endPointer = (event) => {
+      pointers.delete(event.pointerId);
+      if (pinch && pointers.size < 2) pinch = null;
+      if (this.externalPointer === event.pointerId) {
+        this.externalPointer = null;
+        if (this.dragHooks && this.dragHooks.up) this.dragHooks.up(event);
+      }
       this.pointer.active = false;
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) {
+        try {
+          canvas.releasePointerCapture(event.pointerId);
+        } catch (err) {
+          // already released
+        }
+      }
+    };
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+    canvas.addEventListener('pointerleave', () => {
+      if (!this.pointer.active && this.hoverHook) this.hoverHook(null);
     });
+
     canvas.addEventListener('pointermove', (event) => {
-      if (!this.pointer.active) return;
+      const tracked = pointers.get(event.pointerId);
+      if (tracked) {
+        tracked.x = event.clientX;
+        tracked.y = event.clientY;
+      }
+
+      if (pinch && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch.distance > 1 && distance > 1) {
+          const scale = pinch.distance / distance;
+          this.orbit.radius = Math.max(0.35, Math.min(14, pinch.radius * scale));
+        }
+        const midX = (a.x + b.x) / 2;
+        const midY = (a.y + b.y) / 2;
+        const panScale = this.orbit.radius * 0.0016;
+        const dx = midX - pinch.midX;
+        const dy = midY - pinch.midY;
+        this.orbit.target.x -= dx * panScale * Math.cos(this.orbit.theta);
+        this.orbit.target.z += dx * panScale * Math.sin(this.orbit.theta);
+        this.orbit.target.y += dy * panScale;
+        pinch.midX = midX;
+        pinch.midY = midY;
+        this.updateCamera();
+        return;
+      }
+
+      if (this.externalPointer === event.pointerId && this.dragHooks && this.dragHooks.move) {
+        this.dragHooks.move(event);
+        return;
+      }
+
+      if (!this.pointer.active) {
+        if (this.hoverHook) this.hoverHook(event);
+        return;
+      }
+
       const dx = event.clientX - this.pointer.x;
       const dy = event.clientY - this.pointer.y;
       this.pointer.x = event.clientX;
@@ -476,6 +608,7 @@ export class RobotView {
       }
       this.updateCamera();
     });
+
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();

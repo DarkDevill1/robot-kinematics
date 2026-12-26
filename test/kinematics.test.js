@@ -202,6 +202,26 @@ const robotPose = forwardKinematics(planar, [0.2, 0.4]).ee;
 const zeroError = poseError(planar, [0.2, 0.4], { position: robotPose.position });
 close('pose error is zero at the same pose', zeroError.position, 0, 1e-12);
 
+
+// --- worked examples, the numbers printed in the README --------------------
+const DEG = Math.PI / 180;
+const worked = [
+  { robot: 'planar2r', q: [30 * DEG, 45 * DEG], expected: [0.6361, 0.7347, 0] },
+  { robot: 'articulated3', q: [0, 20 * DEG, -40 * DEG], expected: [0.8457, 0, 0.2842] },
+  { robot: 'scara', q: [0, 30 * DEG, 0.15], expected: [0.8464, 0.2, 0.15] },
+  { robot: 'spherical6', q: [0, 0, 0, 0, 0, 0], expected: [0.45, 0, 0.85] },
+  { robot: 'spherical6', q: [90 * DEG, 0, 0, 0, 0, 0], expected: [0, 0.45, 0.85] }
+];
+for (const example of worked) {
+  const pose = forwardKinematics(getRobot(example.robot), example.q).ee.position;
+  const ok = example.expected.every((value, i) => Math.abs(pose[i] - value) < 5e-5);
+  check(
+    'worked example ' + example.robot + ' ' + JSON.stringify(example.q.map((v) => Math.round(v / DEG * 100) / 100)),
+    ok,
+    'got ' + pose.map((v) => v.toFixed(4)).join(', ')
+  );
+}
+
 if (failures) {
   console.error('\n' + failures + ' of ' + checks + ' checks failed');
   process.exit(1);

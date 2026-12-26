@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Robot Kinematics Studio - forward and inverse kinematics with live simulation</title>
-  <meta name="description" content="Forward and inverse kinematics for 2-DOF, 3-DOF, SCARA and 6-DOF arms, with DH tables, a live 3D simulation and 2D projections.">
+  <title>Robot Kinematics Studio - kinematics, simulation and joint control</title>
+  <meta name="description" content="Forward and inverse kinematics for 2-DOF, 3-DOF, SCARA and 6-DOF arms, with DH tables, a live 3D simulation and a PID position loop per joint.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Robot Kinematics Studio">
-  <meta property="og:description" content="Forward and inverse kinematics for four arm types, with DH tables, a live 3D simulation and 2D projections.">
+  <meta property="og:description" content="Forward and inverse kinematics for four arm types, with DH tables, a live 3D simulation, 2D projections and a PID position loop per joint.">
   <meta property="og:image" content="screenshots/app.png">
   <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -18,7 +18,7 @@
       <span class="mark" aria-hidden="true"></span>
       <div class="brand-text">
         <h1>Robot Kinematics Studio</h1>
-        <p>Forward and inverse kinematics for four arm types, with a live 3D view.</p>
+        <p>Kinematics, a live 3D simulation and a PID position loop per joint.</p>
       </div>
     </div>
     <nav class="topnav">
@@ -37,6 +37,26 @@
       <section>
         <h2>Joint angles</h2>
         <div class="joints" id="joints"></div>
+      </section>
+
+      <section>
+        <h2>Position control</h2>
+        <label class="check"><input type="checkbox" id="controlToggle"> Run the PID loop</label>
+        <p class="hint" id="controlHint">Off: the sliders set the joint angles directly. On: the sliders set the setpoint and the loop drives the joints.</p>
+        <div class="field">
+          <label for="tuneJoint">Tuning joint</label>
+          <select id="tuneJoint"></select>
+        </div>
+        <div class="ik-grid">
+          <label>Kp<input type="number" id="kp" step="0.5" value="30"></label>
+          <label>Ki<input type="number" id="ki" step="0.5" value="8"></label>
+          <label>Kd<input type="number" id="kd" step="0.1" value="1.2"></label>
+        </div>
+        <div class="ik-actions">
+          <button type="button" class="ghost small" id="applyAllGains">Apply to all joints</button>
+          <button type="button" class="primary small" id="stepTestBtn">Step test</button>
+        </div>
+        <p class="ik-result" id="controlResult"></p>
       </section>
 
       <section>
@@ -67,21 +87,32 @@
       </section>
     </aside>
 
-    <section class="panel viewport">
-      <div class="canvas-wrap">
-        <canvas id="scene"></canvas>
-        <div class="overlay">
-          <label class="check"><input type="checkbox" id="trailToggle" checked> Tool trail</label>
-          <button type="button" class="ghost small" id="resetViewBtn">Reset view</button>
+    <div class="center">
+      <section class="panel viewport">
+        <div class="canvas-wrap">
+          <canvas id="scene"></canvas>
+          <div class="overlay">
+            <label class="check"><input type="checkbox" id="trailToggle" checked> Tool trail</label>
+            <button type="button" class="ghost small" id="resetViewBtn">Reset view</button>
+          </div>
         </div>
-      </div>
-      <p class="canvas-hint">Drag to orbit, scroll to zoom, shift-drag to pan.</p>
-      <div class="readouts">
-        <div class="readout"><span class="label">Tool position</span><span class="value" id="readPosition"></span></div>
-        <div class="readout"><span class="label">Tool orientation</span><span class="value" id="readOrientation"></span></div>
-        <div class="readout"><span class="label">Last solve</span><span class="value" id="readSolver"></span></div>
-      </div>
-    </section>
+        <p class="canvas-hint">Drag to orbit, scroll to zoom, shift-drag to pan. Positions in metres, angles in degrees, orientation as roll-pitch-yaw.</p>
+        <div class="readouts">
+          <div class="readout"><span class="label">Tool position</span><span class="value" id="readPosition"></span></div>
+          <div class="readout"><span class="label">Tool orientation</span><span class="value" id="readOrientation"></span></div>
+          <div class="readout"><span class="label">Last solve</span><span class="value" id="readSolver"></span></div>
+        </div>
+      </section>
+
+      <section class="panel response">
+        <div class="response-head">
+          <h2>Joint response</h2>
+          <span class="metrics" id="metrics">Run a step test to measure the loop.</span>
+        </div>
+        <canvas id="plot"></canvas>
+        <p class="hint">Blue is the measured joint angle, amber is the setpoint, the shaded band is the 2 percent settling band. The loop runs on a 1 ms simulation step.</p>
+      </section>
+    </div>
 
     <section class="side">
       <div class="panel views">

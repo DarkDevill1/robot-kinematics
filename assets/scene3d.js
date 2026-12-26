@@ -1,110 +1,143 @@
 /*
  * Three.js view: builds the arm from the joint positions the kinematics module
  * produces, keeps the joint axes visible, draws the tool frame and the trail.
+ *
+ * The scene is lit for clarity: a key light with shadows, a cool fill, a rim
+ * light, and a ground plane so the arm sits in space instead of floating.
  */
 import * as THREE from '../vendor/three.module.min.js';
 
 const Z_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 
-/** Where the camera should look: the middle of the arm's working volume. */
-function frameRadius(robot) {
-  // Flat arms spread across the floor, so they need a wider view to fit.
-  if (robot.baseHeight > 0.02) return Math.max(1.5, robot.reach * 1.35);
-  return Math.max(1.7, robot.reach * 2.0);
-}
-
-function frameHeight(robot) {
-  if (robot.baseHeight > 0.02) return robot.baseHeight * 0.85 + robot.reach * 0.18;
-  return robot.reach * 0.08;
+/** Local (Z up) point to world (Y up) point, matching the group rotation. */
+function toWorld(point) {
+  return new THREE.Vector3(point[0], point[2], -point[1]);
 }
 
 export class RobotView {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b0f14);
-    this.scene.fog = new THREE.Fog(0x0b0f14, 5, 12);
+    this.scene.background = new THREE.Color(0x0a0e13);
+    this.scene.fog = new THREE.Fog(0x0a0e13, 8, 18);
 
-    this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 60);
-    this.orbit = { theta: 0.9, phi: 1.05, radius: 2.6, target: new THREE.Vector3(0, 0.45, 0) };
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.01, 80);
+    this.orbit = { theta: 0.85, phi: 0.95, radius: 2.4, target: new THREE.Vector3(0, 0.5, 0) };
     this.updateCamera();
 
-    const hemi = new THREE.HemisphereLight(0xd8e6ff, 0x0a0d12, 1.1);
-    this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 1.6);
-    key.position.set(3, 5, 4);
+    this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x0b1218, 1.1));
+
+    const key = new THREE.DirectionalLight(0xffffff, 2.4);
+    key.position.set(2.6, 4.4, 3.2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 16;
+    key.shadow.camera.left = -3;
+    key.shadow.camera.right = 3;
+    key.shadow.camera.top = 3;
+    key.shadow.camera.bottom = -3;
+    key.shadow.bias = -0.0006;
+    key.shadow.radius = 2;
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x4cc2ff, 0.7);
-    rim.position.set(-3, 2, -4);
+    this.keyLight = key;
+
+    const fill = new THREE.DirectionalLight(0x9fd0ff, 1.15);
+    fill.position.set(-3.5, 2.2, -2.4);
+    this.scene.add(fill);
+
+    const rim = new THREE.DirectionalLight(0xffffff, 0.9);
+    rim.position.set(0, 1.6, -5);
     this.scene.add(rim);
 
-    const grid = new THREE.GridHelper(4, 20, 0x2b3a4a, 0x18222c);
+    // Ground plane catches the shadow, the grid gives the scale.
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(7, 64),
+      new THREE.MeshStandardMaterial({ color: 0x101a24, metalness: 0.1, roughness: 0.95 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.004;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+    this.ground = ground;
+
+    const grid = new THREE.GridHelper(8, 32, 0x2f4a60, 0x1b2a36);
     grid.material.transparent = true;
-    grid.material.opacity = 0.75;
+    grid.material.opacity = 0.9;
+    grid.position.y = 0.001;
     this.scene.add(grid);
+    this.grid = grid;
 
     this.group = new THREE.Group();
     this.group.applyMatrix4(Z_UP);
     this.scene.add(this.group);
 
-    this.linkGeometry = new THREE.CylinderGeometry(1, 1, 1, 18);
-    this.jointGeometry = new THREE.SphereGeometry(1, 20, 14);
+    this.linkGeometry = new THREE.CylinderGeometry(1, 1, 1, 24);
+    this.housingGeometry = new THREE.CylinderGeometry(1, 1, 1, 24);
 
     this.links = [];
-    this.joints = [];
+    this.housings = [];
     this.axisLines = [];
+    this.robot = null;
+
     this.toolFrame = new THREE.Group();
     this.group.add(this.toolFrame);
-    this.buildToolFrame();
+    this.buildTool();
 
-    this.trailPoints = 160;
+    this.trailPoints = 200;
     this.trailPositions = new Float32Array(this.trailPoints * 3);
     this.trailCount = 0;
     this.trailGeometry = new THREE.BufferGeometry();
     this.trailGeometry.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
     this.trailGeometry.setDrawRange(0, 0);
-    this.trail = new THREE.Line(this.trailGeometry, new THREE.LineBasicMaterial({ color: 0x7ee787, transparent: true, opacity: 0.65 }));
+    this.trail = new THREE.Line(
+      this.trailGeometry,
+      new THREE.LineBasicMaterial({ color: 0x7ee787, transparent: true, opacity: 0.75 })
+    );
     this.group.add(this.trail);
     this.trailEnabled = true;
-
-    this.reachRing = null;
-    this.robot = null;
 
     this.pointer = { active: false, mode: 'rotate', x: 0, y: 0 };
     this.bindPointer();
     this.resize();
   }
 
-  buildToolFrame() {
-    const axisLength = 0.14;
-    const colors = [0xff6b6b, 0x7ee787, 0x6cb6ff];
+  buildTool() {
+    const material = new THREE.MeshStandardMaterial({ color: 0xe8eef6, metalness: 0.55, roughness: 0.32 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.055, 20), material);
+    body.rotation.x = Math.PI / 2;
+    body.position.z = 0.028;
+    body.castShadow = true;
+    this.toolFrame.add(body);
+
+    const fingerGeometry = new THREE.BoxGeometry(0.012, 0.02, 0.055);
+    for (const side of [-1, 1]) {
+      const finger = new THREE.Mesh(fingerGeometry, material);
+      finger.position.set(side * 0.022, 0, 0.078);
+      finger.castShadow = true;
+      this.toolFrame.add(finger);
+    }
+
+    const axisLength = 0.15;
+    const colors = [0xff7b7b, 0x8ef0a0, 0x7fc0ff];
     const dirs = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     for (let i = 0; i < 3; i++) {
       const geometry = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0, 0),
         new THREE.Vector3(dirs[i][0] * axisLength, dirs[i][1] * axisLength, dirs[i][2] * axisLength)
       ]);
-      this.toolFrame.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: colors[i] })));
+      this.toolFrame.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: colors[i], transparent: true, opacity: 0.9 })));
     }
-    const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.022, 0.06, 16),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.2, roughness: 0.5 })
-    );
-    tip.rotation.x = Math.PI / 2;
-    tip.position.z = 0.03;
-    this.toolFrame.add(tip);
   }
 
   setRobot(robot) {
     this.robot = robot;
-    for (const mesh of this.links) {
-      this.group.remove(mesh);
-      mesh.material.dispose();
-    }
-    for (const mesh of this.joints) {
+    for (const mesh of this.links.concat(this.housings)) {
       this.group.remove(mesh);
       mesh.material.dispose();
     }
@@ -122,7 +155,6 @@ export class RobotView {
       this.group.remove(this.pedestal);
       this.pedestal.geometry.dispose();
       this.pedestal.material.dispose();
-      this.pedestal = null;
     }
     if (this.reachRing) {
       this.group.remove(this.reachRing);
@@ -131,46 +163,68 @@ export class RobotView {
     }
 
     const color = new THREE.Color(robot.color);
-    const linkMaterial = new THREE.MeshStandardMaterial({ color, metalness: 0.35, roughness: 0.4 });
-    const jointMaterial = new THREE.MeshStandardMaterial({ color: 0xe6edf3, metalness: 0.5, roughness: 0.35 });
+    const linkMaterial = new THREE.MeshStandardMaterial({
+      color,
+      metalness: 0.25,
+      roughness: 0.32,
+      emissive: color.clone().multiplyScalar(0.12)
+    });
+    const housingMaterial = new THREE.MeshStandardMaterial({
+      color: 0xdfe8f2,
+      metalness: 0.55,
+      roughness: 0.28
+    });
 
     this.links = robot.dh.map(() => {
       const mesh = new THREE.Mesh(this.linkGeometry, linkMaterial.clone());
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       this.group.add(mesh);
       return mesh;
     });
-    this.joints = robot.dh.map(() => {
-      const mesh = new THREE.Mesh(this.jointGeometry, jointMaterial.clone());
+
+    this.housings = robot.dh.map(() => {
+      const mesh = new THREE.Mesh(this.housingGeometry, housingMaterial.clone());
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       this.group.add(mesh);
       return mesh;
     });
+
     this.axisLines = robot.dh.map(() => {
       const geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-      const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0xf0b45a, transparent: true, opacity: 0.9 }));
+      const line = new THREE.Line(
+        geometry,
+        new THREE.LineBasicMaterial({ color: 0xffc76b, transparent: true, opacity: 0.95 })
+      );
       this.group.add(line);
       return line;
     });
 
-    const baseRadius = Math.max(0.12, robot.radius.joint * 2.2);
+    const baseRadius = Math.max(0.1, robot.radius.joint * 2.0);
     this.base = new THREE.Mesh(
-      new THREE.CylinderGeometry(baseRadius, baseRadius * 1.2, 0.05, 32),
-      new THREE.MeshStandardMaterial({ color: 0x223040, metalness: 0.45, roughness: 0.55 })
+      new THREE.CylinderGeometry(baseRadius, baseRadius * 1.25, 0.06, 40),
+      new THREE.MeshStandardMaterial({ color: 0x46617a, metalness: 0.5, roughness: 0.4 })
     );
-    this.base.position.z = 0.025;
+    this.base.position.z = 0.03;
+    this.base.castShadow = true;
+    this.base.receiveShadow = true;
     this.group.add(this.base);
 
     if (robot.baseHeight > 0.02) {
       this.pedestal = new THREE.Mesh(
-        new THREE.CylinderGeometry(baseRadius * 0.62, baseRadius * 0.75, robot.baseHeight, 28),
-        new THREE.MeshStandardMaterial({ color: 0x1b2733, metalness: 0.4, roughness: 0.6 })
+        new THREE.CylinderGeometry(baseRadius * 0.66, baseRadius * 0.82, robot.baseHeight, 32),
+        new THREE.MeshStandardMaterial({ color: 0x334a5f, metalness: 0.45, roughness: 0.45 })
       );
       this.pedestal.position.z = robot.baseHeight / 2;
+      this.pedestal.castShadow = true;
+      this.pedestal.receiveShadow = true;
       this.group.add(this.pedestal);
     }
 
     const ringGeometry = new THREE.BufferGeometry();
     const points = [];
-    const segments = 96;
+    const segments = 120;
     for (let i = 0; i <= segments; i++) {
       const angle = (i / segments) * Math.PI * 2;
       points.push(new THREE.Vector3(Math.cos(angle) * robot.reach, Math.sin(angle) * robot.reach, 0));
@@ -178,14 +232,16 @@ export class RobotView {
     ringGeometry.setFromPoints(points);
     this.reachRing = new THREE.Line(
       ringGeometry,
-      new THREE.LineBasicMaterial({ color: 0x2f4256, transparent: true, opacity: 0.8 })
+      new THREE.LineBasicMaterial({ color: 0x39556d, transparent: true, opacity: 0.85 })
     );
     this.group.add(this.reachRing);
 
-    this.orbit.radius = frameRadius(robot);
-    this.orbit.target.set(0, frameHeight(robot), 0);
+    // A flat arm lies at z = 0, so the floor drops a little to keep it clear.
+    const floor = robot.baseHeight > 0.02 ? -0.004 : -0.06;
+    this.ground.position.y = floor;
+    this.grid.position.y = floor + 0.002;
+
     this.resetTrail();
-    this.updateCamera();
   }
 
   resetTrail() {
@@ -235,6 +291,7 @@ export class RobotView {
       to.fromArray(positions[i + 1]);
       direction.subVectors(to, from);
       const length = direction.length();
+      const linkRadius = Math.max(0.022, robot.radius.link * 1.7 * (1 - i * 0.07));
       const mesh = this.links[i];
       if (length < 1e-6) {
         mesh.visible = false;
@@ -243,19 +300,20 @@ export class RobotView {
         midpoint.addVectors(from, to).multiplyScalar(0.5);
         mesh.position.copy(midpoint);
         mesh.quaternion.setFromUnitVectors(up, direction.clone().normalize());
-        const radius = robot.radius.link * (1 - i * 0.08);
-        mesh.scale.set(Math.max(0.012, radius), length, Math.max(0.012, radius));
+        mesh.scale.set(linkRadius, length, linkRadius);
       }
 
-      const joint = this.joints[i];
-      joint.position.fromArray(positions[i]);
-      const jointScale = robot.radius.joint * (1 - i * 0.06);
-      joint.scale.setScalar(Math.max(0.02, jointScale));
-
+      // Joint housing: a short barrel sitting on the joint axis.
       const frame = fk.frames[i];
       const axis = new THREE.Vector3(frame[2], frame[6], frame[10]).normalize();
+      const housing = this.housings[i];
+      housing.position.fromArray(positions[i]);
+      housing.quaternion.setFromUnitVectors(up, axis);
+      const housingRadius = Math.max(0.032, robot.radius.joint * 1.35 * (1 - i * 0.05));
+      housing.scale.set(housingRadius, housingRadius * 1.5, housingRadius);
+
+      const half = Math.max(0.14, robot.radius.joint * 2.6);
       const origin = new THREE.Vector3().fromArray(positions[i]);
-      const half = 0.16;
       const line = this.axisLines[i];
       const attribute = line.geometry.attributes.position;
       attribute.setXYZ(0, origin.x - axis.x * half, origin.y - axis.y * half, origin.z - axis.z * half);
@@ -266,17 +324,57 @@ export class RobotView {
 
     this.toolFrame.position.fromArray(fk.ee.position);
     const r = fk.ee.rotation;
-    const matrix = new THREE.Matrix4().set(
+    this.toolFrame.matrixAutoUpdate = false;
+    this.toolFrame.matrix.set(
       r[0], r[1], r[2], fk.ee.position[0],
       r[3], r[4], r[5], fk.ee.position[1],
       r[6], r[7], r[8], fk.ee.position[2],
       0, 0, 0, 1
     );
-    this.toolFrame.matrixAutoUpdate = false;
-    this.toolFrame.matrix.copy(matrix);
     this.toolFrame.matrix.decompose(this.toolFrame.position, this.toolFrame.quaternion, this.toolFrame.scale);
 
     this.pushTrail(fk.ee.position);
+  }
+
+  /** Frame the camera on the arm that is actually on screen. */
+  frameToPositions(positions, robot) {
+    if (!positions || !positions.length) return;
+    const points = positions.map(toWorld);
+    const box = new THREE.Box3().setFromPoints(points);
+    box.expandByScalar(Math.max(0.07, (robot ? robot.reach : 1) * 0.1));
+    const center = box.getCenter(new THREE.Vector3());
+
+    // A flat arm reads better from above and square on; a standing arm from the side.
+    const flat = robot && robot.baseHeight <= 0.02;
+    this.orbit.phi = flat ? 0.8 : 1.02;
+    this.orbit.theta = flat ? Math.PI / 2 : 0.85;
+    this.orbit.target.copy(center);
+    if (robot && robot.baseHeight > 0.02) {
+      this.orbit.target.y = Math.max(this.orbit.target.y, robot.baseHeight * 0.55);
+    }
+
+    // Fit by projecting the box corners: this respects the viewport aspect ratio.
+    const corners = [];
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+      }
+    }
+    let distance = Math.max(0.7, box.getSize(new THREE.Vector3()).length());
+    for (let pass = 0; pass < 4; pass++) {
+      this.orbit.radius = distance;
+      this.updateCamera();
+      this.camera.updateMatrixWorld(true);
+      let worst = 0;
+      for (const corner of corners) {
+        const projected = corner.clone().project(this.camera);
+        worst = Math.max(worst, Math.abs(projected.x), Math.abs(projected.y));
+      }
+      if (!Number.isFinite(worst) || worst < 1e-6) break;
+      distance *= worst / 0.78;
+    }
+    this.orbit.radius = Math.min(18, Math.max(0.4, distance));
+    this.updateCamera();
   }
 
   updateCamera() {
@@ -289,12 +387,11 @@ export class RobotView {
     this.camera.lookAt(target);
   }
 
-  resetView() {
-    this.orbit.theta = 0.9;
-    this.orbit.phi = 1.05;
-    this.orbit.radius = this.robot ? frameRadius(this.robot) : 2.2;
-    this.orbit.target.set(0, this.robot ? frameHeight(this.robot) : 0.45, 0);
-    this.updateCamera();
+  resetView(fk, robot) {
+    this.orbit.theta = 0.85;
+    this.orbit.phi = robot && robot.baseHeight > 0.02 ? 1.02 : 0.8;
+    if (fk && robot) this.frameToPositions(fk.positions, robot);
+    else this.updateCamera();
   }
 
   bindPointer() {
@@ -331,7 +428,7 @@ export class RobotView {
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
       const factor = Math.exp(event.deltaY * 0.0012);
-      this.orbit.radius = Math.max(0.5, Math.min(12, this.orbit.radius * factor));
+      this.orbit.radius = Math.max(0.35, Math.min(14, this.orbit.radius * factor));
       this.updateCamera();
     }, { passive: false });
   }

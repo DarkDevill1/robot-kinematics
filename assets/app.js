@@ -10,15 +10,28 @@ import {
 } from './kinematics.js';
 import { RobotView } from './scene3d.js';
 import { PlanarView } from './views2d.js';
+import { JointLoop, DEFAULT_GAINS, DEFAULT_PLANT, stepMetrics } from './control.js';
+import { StepPlot } from './plot.js';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
+const SIM_STEP = 0.001;
+const RECORD_EVERY = 5;
+const PLOT_WINDOW = 6;
+const STEP_SIZE = 30 * DEG;
 
 const state = {
   robot: null,
   q: [],
+  loops: [],
+  controlEnabled: false,
+  tuneJoint: 0,
+  stepTest: null,
+  simTime: 0,
+  lastTick: 0,
   animation: null,
-  lastSolver: 'ready'
+  lastSolver: 'ready',
+  needsRender: true
 };
 
 const el = {};
@@ -33,27 +46,57 @@ function isPrismatic(joint) {
   return joint.type === 'prismatic';
 }
 
-function jointValueText(joint, value) {
+function jointText(joint, value) {
   return isPrismatic(joint) ? fmt(value, 3) + ' m' : fmt(value * RAD, 1) + ' deg';
+}
+
+function makeLoops(robot) {
+  return robot.dh.map(() => new JointLoop({ ...DEFAULT_PLANT }, { ...DEFAULT_GAINS }));
+}
+
+function syncLoopsToPose() {
+  state.loops.forEach((loop, index) => {
+    loop.reset(state.q[index]);
+    loop.setpoint = state.q[index];
+    loop.clearHistory();
+  });
+  state.simTime = 0;
+  state.stepTest = null;
 }
 
 function selectRobot(id) {
   state.robot = cloneRobot(getRobot(id));
   state.q = state.robot.home.slice();
+  state.loops = makeLoops(state.robot);
+  syncLoopsToPose();
   state.lastSolver = 'ready';
+  state.tuneJoint = 0;
+
   el.scene.setRobot(state.robot);
   buildRobotTabs();
   buildJointControls();
+  buildTuneJointOptions();
+  loadGainsIntoInputs();
   buildPresets();
   buildDhTable();
   setTargetInputs(state.robot.target, null);
   el.ikResult.textContent = '';
   el.ikResult.className = 'ik-result';
+  el.controlResult.textContent = '';
+
   const hasWrist = !!state.robot.orientation;
   el.orientationRow.hidden = !hasWrist;
   el.matchOrientationWrap.hidden = !hasWrist;
   el.matchOrientation.checked = hasWrist;
-  update();
+
+  update(true);
+  if (window.history && window.history.replaceState) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('robot', state.robot.id);
+      window.history.replaceState(null, '', url.toString());
+    } catch (err) { /* file:// or blocked history */ }
+  }
 }
 
 function buildRobotTabs() {
@@ -86,6 +129,9 @@ function buildJointControls() {
     head.appendChild(label);
     head.appendChild(value);
 
+    const controls = document.createElement('div');
+    controls.className = 'joint-controls';
+
     const slider = document.createElement('input');
     slider.type = 'range';
     slider.dataset.joint = String(index);
@@ -100,17 +146,82 @@ function buildJointControls() {
       slider.step = 0.5;
       slider.value = state.q[index] * RAD;
     }
-    slider.addEventListener('input', () => {
-      const raw = parseFloat(slider.value);
-      state.q[index] = isPrismatic(joint) ? raw : raw * DEG;
-      state.lastSolver = 'manual';
-      update();
-    });
 
+    const number = document.createElement('input');
+    number.type = 'number';
+    number.className = 'joint-number';
+    number.dataset.joint = String(index);
+    number.step = isPrismatic(joint) ? 0.01 : 0.5;
+    number.value = isPrismatic(joint) ? fmt(state.q[index], 3) : fmt(state.q[index] * RAD, 1);
+
+    const apply = (raw) => {
+      if (!Number.isFinite(raw)) return;
+      const value2 = isPrismatic(joint) ? raw : raw * DEG;
+      const clamped = Math.max(joint.min, Math.min(joint.max, value2));
+      setJoint(index, clamped);
+    };
+
+    slider.addEventListener('input', () => apply(parseFloat(slider.value)));
+    number.addEventListener('change', () => apply(parseFloat(number.value)));
+
+    controls.appendChild(slider);
+    controls.appendChild(number);
     row.appendChild(head);
-    row.appendChild(slider);
+    row.appendChild(controls);
     el.joints.appendChild(row);
   });
+}
+
+/** Set a joint either as the angle itself or as the setpoint of its loop. */
+function setJoint(index, value) {
+  if (state.controlEnabled) {
+    state.loops[index].setpoint = value;
+    state.lastSolver = 'control';
+  } else {
+    state.q[index] = value;
+    state.loops[index].reset(value);
+    state.lastSolver = 'manual';
+  }
+  update();
+}
+
+function setAllSetpoints(values) {
+  if (state.controlEnabled) {
+    values.forEach((value, index) => { state.loops[index].setpoint = value; });
+  } else {
+    state.q = values.slice();
+    state.loops.forEach((loop, index) => loop.reset(values[index]));
+    update();
+  }
+}
+
+function buildTuneJointOptions() {
+  el.tuneJoint.innerHTML = '';
+  state.robot.dh.forEach((joint, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = 'J' + (index + 1) + ' - ' + joint.label;
+    el.tuneJoint.appendChild(option);
+  });
+  el.tuneJoint.value = String(Math.min(state.tuneJoint, state.robot.dh.length - 1));
+}
+
+function loadGainsIntoInputs() {
+  const loop = state.loops[state.tuneJoint];
+  if (!loop) return;
+  el.kp.value = loop.pid.gains.kp;
+  el.ki.value = loop.pid.gains.ki;
+  el.kd.value = loop.pid.gains.kd;
+}
+
+function applyGainsFromInputs() {
+  const gains = {
+    kp: parseFloat(el.kp.value),
+    ki: parseFloat(el.ki.value),
+    kd: parseFloat(el.kd.value)
+  };
+  if (!Number.isFinite(gains.kp) || !Number.isFinite(gains.ki) || !Number.isFinite(gains.kd)) return;
+  state.loops[state.tuneJoint].pid.setGains(gains);
 }
 
 function buildPresets() {
@@ -120,7 +231,10 @@ function buildPresets() {
     button.type = 'button';
     button.className = 'chip';
     button.textContent = preset.name;
-    button.addEventListener('click', () => animateTo(preset.q));
+    button.addEventListener('click', () => {
+      if (state.controlEnabled) setAllSetpoints(preset.q.slice());
+      else animateTo(preset.q);
+    });
     el.presets.appendChild(button);
   }
 }
@@ -148,7 +262,7 @@ function buildDhTable() {
         const parsed = parseFloat(input.value);
         if (!Number.isFinite(parsed)) return;
         onChange(parsed);
-        update();
+        update(true);
       });
       return input;
     };
@@ -181,9 +295,10 @@ function setTargetInputs(position, rotation) {
   }
 }
 
-function update() {
+function update(frame = false) {
   const fk = forwardKinematics(state.robot, state.q);
   el.scene.update(fk, state.robot);
+  if (frame) el.scene.frameToPositions(fk.positions, state.robot);
   el.topView.draw(fk.positions, fk.ee.position, state.robot.reach);
   el.sideView.draw(fk.positions, fk.ee.position, state.robot.reach);
 
@@ -194,14 +309,33 @@ function update() {
 
   document.querySelectorAll('.joint-value').forEach((node) => {
     const index = Number(node.dataset.joint);
-    node.textContent = jointValueText(state.robot.dh[index], state.q[index]);
+    const value = state.q[index];
+    const joint = state.robot.dh[index];
+    const setpoint = state.loops[index] ? state.loops[index].setpoint : value;
+    const gap = Math.abs(setpoint - value);
+    const showSetpoint = state.controlEnabled && gap > (isPrismatic(joint) ? 0.004 : 0.004);
+    node.textContent = jointText(joint, value) + (showSetpoint ? ' to ' + jointText(joint, setpoint) : '');
   });
-  document.querySelectorAll('input[data-joint]').forEach((slider) => {
-    const index = Number(slider.dataset.joint);
-    slider.value = isPrismatic(state.robot.dh[index]) ? state.q[index] : state.q[index] * RAD;
+  document.querySelectorAll('input[data-joint]').forEach((input) => {
+    const index = Number(input.dataset.joint);
+    const joint = state.robot.dh[index];
+    const value = state.q[index];
+    if (input.type === 'range') {
+      input.value = isPrismatic(joint) ? value : value * RAD;
+    } else if (document.activeElement !== input) {
+      input.value = isPrismatic(joint) ? fmt(value, 3) : fmt(value * RAD, 1);
+    }
   });
 
   el.scene.render();
+  drawPlot();
+}
+
+function drawPlot() {
+  const loop = state.loops[state.tuneJoint];
+  if (!loop) return;
+  const history = loop.history.filter((sample) => sample.t >= state.simTime - PLOT_WINDOW);
+  el.plot.draw(history, { emptyText: 'Enable the loop and run a step test.' });
 }
 
 function animateTo(target, duration = 420) {
@@ -218,6 +352,7 @@ function animateTo(target, duration = 420) {
     const t = Math.min(1, (now - begin) / duration);
     const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     state.q = start.map((value, i) => value + delta[i] * eased);
+    state.loops.forEach((loop, index) => loop.reset(state.q[index]));
     update();
     if (t < 1) {
       state.animation = setTimeout(step, 16);
@@ -232,6 +367,87 @@ function animateTo(target, duration = 420) {
   };
   state.animation = setTimeout(step, 0);
 }
+
+/* ------------------------------------------------------------------ control */
+
+function enableControl(enabled) {
+  state.controlEnabled = enabled;
+  if (enabled) {
+    syncLoopsToPose();
+    el.controlResult.className = 'ik-result';
+    el.controlResult.textContent = 'Loop running at 1 ms per step. The sliders now set the setpoint.';
+  } else {
+    state.q = state.loops.map((loop) => loop.plant.position);
+    state.stepTest = null;
+    el.controlResult.textContent = 'Loop stopped. The sliders set the joint angles directly again.';
+  }
+  state.lastSolver = enabled ? 'control' : 'manual';
+  update();
+}
+
+function runStepTest() {
+  if (!state.controlEnabled) {
+    el.controlToggle.checked = true;
+    enableControl(true);
+  }
+  const index = state.tuneJoint;
+  const loop = state.loops[index];
+  const start = loop.plant.position;
+  const target = start + STEP_SIZE;
+  loop.reset(start);
+  loop.setpoint = target;
+  loop.clearHistory();
+  state.stepTest = { joint: index, start, target, from: state.simTime, reported: false };
+  el.metrics.textContent = 'Measuring...';
+  el.controlResult.className = 'ik-result';
+  el.controlResult.textContent = 'Step of 30 degrees on J' + (index + 1) + '. Watching the loop.';
+}
+
+function reportStepMetrics() {
+  const test = state.stepTest;
+  if (!test || test.reported) return;
+  const loop = state.loops[test.joint];
+  const trace = loop.history.filter((sample) => sample.t >= test.from);
+  if (trace.length < 20) return;
+  const metrics = stepMetrics(trace, test.start, test.target);
+  if (!metrics) return;
+  test.reported = true;
+  const parts = [];
+  parts.push('rise ' + (metrics.riseTime === null ? 'n/a' : fmt(metrics.riseTime, 2) + ' s'));
+  parts.push('overshoot ' + fmt(metrics.overshoot, 1) + ' %');
+  parts.push('settling ' + (metrics.settlingTime === null ? 'n/a' : fmt(metrics.settlingTime, 2) + ' s'));
+  parts.push('steady-state error ' + fmt(metrics.steadyStateError * RAD, 2) + ' deg');
+  el.metrics.textContent = 'J' + (test.joint + 1) + ': ' + parts.join(', ') + '.';
+}
+
+function simulationTick() {
+  const now = performance.now();
+  if (!state.lastTick) state.lastTick = now;
+  let elapsed = (now - state.lastTick) / 1000;
+  state.lastTick = now;
+  if (!state.controlEnabled) return;
+  elapsed = Math.min(0.05, Math.max(0, elapsed));
+  if (elapsed <= 0) return;
+
+  let steps = Math.round(elapsed / SIM_STEP);
+  if (steps < 1) return;
+  steps = Math.min(steps, 50);
+
+  for (let s = 0; s < steps; s++) {
+    for (const loop of state.loops) loop.step(SIM_STEP);
+    state.simTime += SIM_STEP;
+    if ((s + 1) % RECORD_EVERY === 0) {
+      for (const loop of state.loops) loop.record(state.simTime);
+    }
+  }
+
+  state.q = state.loops.map((loop) => loop.plant.position);
+  state.lastSolver = 'control';
+  update();
+  if (state.stepTest && state.simTime - state.stepTest.from > 2.6) reportStepMetrics();
+}
+
+/* ---------------------------------------------------------------- kinematics */
 
 function readTarget() {
   const target = {
@@ -264,7 +480,12 @@ function solveFromInputs() {
   const positionError = distance(solved.ee.position, target.position);
   const orientationError = target.rotation ? rotationErrorAngle(solved.ee.rotation, target.rotation) : 0;
 
-  animateTo(result.q);
+  if (state.controlEnabled) {
+    setAllSetpoints(result.q);
+  } else {
+    animateTo(result.q);
+  }
+
   state.lastSolver = result.solver + (result.outOfLimits ? ', outside limits' : '');
   el.ikResult.className = 'ik-result' + (result.outOfLimits ? ' warn' : '');
   const parts = [];
@@ -273,6 +494,7 @@ function solveFromInputs() {
   if (target.rotation) parts.push('orientation error ' + fmt(orientationError * RAD, 2) + ' deg');
   if (result.alternatives > 1) parts.push(result.alternatives + ' solutions found, the nearest to the current pose was applied');
   if (result.outOfLimits) parts.push('this solution needs a joint outside its limits');
+  if (state.controlEnabled) parts.push('the joints are moving to it through their loops');
   el.ikResult.textContent = parts.join('. ') + '.';
   update();
 }
@@ -304,15 +526,30 @@ function init() {
   el.readOrientation = $('readOrientation');
   el.readSolver = $('readSolver');
   el.trailToggle = $('trailToggle');
+  el.controlToggle = $('controlToggle');
+  el.tuneJoint = $('tuneJoint');
+  el.kp = $('kp');
+  el.ki = $('ki');
+  el.kd = $('kd');
+  el.controlResult = $('controlResult');
+  el.metrics = $('metrics');
 
   el.scene = new RobotView($('scene'));
   el.topView = new PlanarView($('topView'), 'top');
   el.sideView = new PlanarView($('sideView'), 'side');
+  el.plot = new StepPlot($('plot'));
 
   $('solveBtn').addEventListener('click', solveFromInputs);
   $('fromPoseBtn').addEventListener('click', useCurrentPoseAsTarget);
-  $('resetJoints').addEventListener('click', () => animateTo(state.robot.home));
-  $('resetViewBtn').addEventListener('click', () => el.scene.resetView());
+  $('resetJoints').addEventListener('click', () => {
+    if (state.controlEnabled) setAllSetpoints(state.robot.home.slice());
+    else animateTo(state.robot.home);
+  });
+  $('resetViewBtn').addEventListener('click', () => {
+    const fk = forwardKinematics(state.robot, state.q);
+    el.scene.resetView(fk, state.robot);
+    el.scene.render();
+  });
   $('resetDh').addEventListener('click', () => {
     const fresh = cloneRobot(getRobot(state.robot.id));
     state.robot.dh = fresh.dh;
@@ -320,7 +557,8 @@ function init() {
     buildDhTable();
     buildJointControls();
     el.scene.setRobot(state.robot);
-    update();
+    syncLoopsToPose();
+    update(true);
   });
 
   el.trailToggle.addEventListener('change', () => {
@@ -331,11 +569,28 @@ function init() {
     }
   });
 
+  el.controlToggle.addEventListener('change', () => enableControl(el.controlToggle.checked));
+  el.tuneJoint.addEventListener('change', () => {
+    state.tuneJoint = Number(el.tuneJoint.value) || 0;
+    loadGainsIntoInputs();
+    drawPlot();
+  });
+  [el.kp, el.ki, el.kd].forEach((input) => {
+    input.addEventListener('change', applyGainsFromInputs);
+  });
+  $('applyAllGains').addEventListener('click', () => {
+    applyGainsFromInputs();
+    const gains = state.loops[state.tuneJoint].pid.gains;
+    state.loops.forEach((loop) => loop.pid.setGains({ kp: gains.kp, ki: gains.ki, kd: gains.kd }));
+    el.controlResult.className = 'ik-result';
+    el.controlResult.textContent = 'Kp ' + gains.kp + ', Ki ' + gains.ki + ', Kd ' + gains.kd + ' applied to every joint.';
+  });
+  $('stepTestBtn').addEventListener('click', runStepTest);
+
   window.addEventListener('resize', () => {
     el.scene.resize();
     update();
   });
-
   if ('ResizeObserver' in window) {
     const observer = new ResizeObserver(() => {
       el.scene.resize();
@@ -344,7 +599,12 @@ function init() {
     observer.observe($('scene').parentElement);
   }
 
-  selectRobot(ROBOTS[0].id);
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get('robot');
+  const start = ROBOTS.some((robot) => robot.id === requested) ? requested : ROBOTS[0].id;
+  selectRobot(start);
+
+  setInterval(simulationTick, 16);
 }
 
 document.addEventListener('DOMContentLoaded', init);

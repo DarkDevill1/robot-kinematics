@@ -13,7 +13,10 @@ Live: https://darkdevill1.github.io/robot-kinematics/
 - Inverse kinematics from a target position, plus a target orientation for the 6-DOF arm. Closed-form solutions for all four arms, with a damped least-squares solver as a fallback.
 - A PID position loop per joint on a joint model with inertia, friction, a load, torque limits, an encoder and a controller deadband. Turn it on and the sliders become setpoints.
 - A step test per joint with rise time, overshoot, settling time and steady-state error measured from the trace.
-- 3D view with orbit controls, joint axes, tool frame, tool trail and shadows. Top and side projections from the same joint positions.
+- A load torque slider, so you can watch the loop fight a heavier disturbance.
+- 3D view under full mouse control: drag to orbit, wheel to zoom, shift-drag or right-drag to pan, double click to reframe. Zoom in, zoom out, Fit and Reset buttons sit in the corner of the viewport. Joint axes, tool frame, tool trail and shadows. Top and side projections from the same joint positions.
+- A workspace envelope sampled from the joint limits, drawn as a wireframe in the 3D view and summarised in a table: outer radius, inner radius, height range, vertical span.
+- A joint gains table with Kp, Ki and Kd editable in place, next to the loop parameters they imply: natural frequency, damping ratio and predicted overshoot.
 - DH table per arm, editable: change a link length or an angle and the arm rebuilds and the camera reframes.
 
 ![PID loop and step response](screenshots/control.png)
@@ -151,6 +154,81 @@ The two experiments that show why each term is there:
 
 Press **Step test** to run one on the selected joint: the app moves the joint back 30 degrees, sets the new setpoint, records the trace at 5 ms intervals and reports the four numbers measured from that trace. Tune Kp, Ki and Kd live and run it again; **Apply to all joints** copies the gains you tuned to every joint.
 
+## Workspace and gains tables
+
+Two tables answer the questions a real cell leaves to guesswork: how far this arm
+can reach, and what a gain set actually does.
+
+### Workspace
+
+The envelope is sampled, not hand-written. 6000 joint vectors are drawn from a
+fixed pseudo-random sequence inside the joint limits, run through forward
+kinematics, and reduced to the extremes:
+
+- outer radius: the largest horizontal distance of the tool from the base axis;
+- inner radius: the smallest, which is the hole in the middle of the reach;
+- height range and vertical span: the lowest and highest tool z.
+
+The sequence is fixed, so the table and the drawing agree from run to run and
+between reloads. The 3D view draws the result as a wireframe cylinder: the outer
+circle at the bottom and top of the travel, the inner circle when the arm has a
+hole, and eight vertical ribs. The Workspace checkbox in the viewport turns it on
+and off.
+
+Values at the default limits, which are the numbers the table shows:
+
+| Arm | Outer radius | Inner radius | Height range | Vertical span |
+| --- | --- | --- | --- | --- |
+| Planar 2R | 1.050 m | 0.175 m | 0.000 to 0.000 m | 0.000 m |
+| Articulated 3R | 0.900 m | 0.000 m | -0.650 to 1.150 m | 1.800 m |
+| SCARA | 0.900 m | 0.287 m | -0.350 to 0.350 m | 0.700 m |
+| 6R spherical wrist | 0.946 m | 0.003 m | -0.597 to 1.296 m | 1.893 m |
+
+The planar arm reaches 1.05 m because its links add up (0.60 + 0.45), and its inner
+radius is 0.175 m rather than 0.15 m because the ±170 degree limits stop it folding
+completely. Editing the DH table rebuilds the arm and re-samples the envelope.
+
+### Joint gains
+
+One row per joint. Kp, Ki and Kd are editable in the row; the last three columns
+are computed from them and from the plant:
+
+```
+wn   = sqrt(Kp / J)
+zeta = (b + Kd) / (2 sqrt(Kp J))
+Mp   = 100 exp(-pi zeta / sqrt(1 - zeta^2))     percent
+```
+
+with J = 0.05 kg m^2 and b = 0.35 N m s/rad. For the default gains:
+
+```
+wn   = sqrt(30 / 0.05)                     = 24.49 rad/s
+zeta = (0.35 + 1.5) / (2 sqrt(30 * 0.05))  = 1.85 / 2.4495 = 0.755
+Mp   = 100 exp(-pi * 0.755 / 0.918)        = 2.7 percent
+```
+
+Those are the values in the table. The measured step test reports 1.2 percent
+overshoot against 2.7 percent predicted, and that gap is expected: the formula is
+the ideal second order loop, while the simulated joint adds encoder quantisation,
+the controller deadband, Coulomb friction and a torque limit, all of which round
+the peak off.
+
+Two more rows worth checking by hand:
+
+- Kd = 0 gives zeta = 0.143 and a predicted overshoot of 63.5 percent. The measured
+  step overshoots by 16 percent, which is why the derivative term is there.
+- Kp = 60 with the same Kd gives wn = 34.64 rad/s, zeta = 0.534 and a predicted
+  overshoot of 13.7 percent: twice the stiffness, less damping, more overshoot.
+
+Ki does not appear in either formula. It sets how fast the steady-state error is
+taken out, not the shape of the first peak; its effect shows up in the settling
+time and in the error column of the step test, not in the damping ratio. That is
+also why the two experiments in the section above use Ki and Kd separately.
+
+Clicking a row selects that joint for the step test, so the table and the plot stay
+in step. The load torque slider feeds the same constant disturbance into every
+joint: raise it with Ki at zero and the steady-state droop grows with it.
+
 ## Running it
 
 The app uses ES modules, so serve it over HTTP rather than opening the file:
@@ -170,9 +248,9 @@ node test/kinematics.test.js
 node test/control.test.js
 ```
 
-123 checks, no dependencies.
+136 checks, no dependencies.
 
-Kinematics (98):
+Kinematics (111):
 
 - forward kinematics against the hand-worked examples above;
 - the spherical wrist really is spherical: the last three axes meet at one point and the tool offset equals `d6`;
@@ -181,7 +259,9 @@ Kinematics (98):
 - the analytic Jacobian against finite differences for all four arms;
 - the numeric solver converging from a deliberately bad seed;
 - unreachable targets refused;
-- Euler angle round trips and rotation matrix orthonormality.
+- Euler angle round trips and rotation matrix orthonormality;
+- the workspace sampler against the link lengths: the planar outer radius equals 0.60 + 0.45, the SCARA height span equals the prismatic travel, the 6R envelope stays inside its links, and two runs of the sampler give identical numbers;
+- the gain estimate against the closed forms for wn, zeta and the overshoot, and the expected direction when Kd is removed.
 
 Control (25):
 
@@ -199,15 +279,17 @@ Control (25):
 - Editing the DH table changes the geometry but not the joint limits.
 - The numeric IK fallback finds a solution, not necessarily the nearest one.
 - Links are drawn as capsules between joint origins: readable, not a CAD model.
+- The workspace envelope is a sampled cylinder around the base axis, so it is the right shape for these four arms but would need the full point cloud for an arm with a non-convex reach, such as a wrist that can fold behind its own shoulder.
+- The gain columns are a second order estimate of one joint on its own. They ignore the coupling between joints, which the plant also ignores.
 
 ## Project structure
 
 ```
 index.html              interface
 assets/robots.js        DH tables, limits, presets for the four arms
-assets/kinematics.js    transforms, FK, analytic IK, numeric IK, Jacobian
+assets/kinematics.js    transforms, FK, analytic IK, numeric IK, Jacobian, workspace sampling, gain estimate
 assets/control.js       joint plant, PID, step response metrics
-assets/scene3d.js       Three.js view, lighting, shadows, orbit controls, trail
+assets/scene3d.js       Three.js view, lighting, shadows, mouse orbit/zoom/pan, trail, workspace wireframe
 assets/views2d.js       top and side projections
 assets/plot.js          step response plot
 assets/app.js           interface wiring

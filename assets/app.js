@@ -6,7 +6,9 @@ import {
   matrixToEulerZYX,
   eulerZYXToMatrix,
   rotationErrorAngle,
-  distance
+  distance,
+  sampleWorkspace,
+  estimateLoop
 } from './kinematics.js';
 import { RobotView } from './scene3d.js';
 import { PlanarView } from './views2d.js';
@@ -76,7 +78,8 @@ function selectRobot(id) {
   buildRobotTabs();
   buildJointControls();
   buildTuneJointOptions();
-  loadGainsIntoInputs();
+  buildGainsTable();
+  buildWorkspaceTable();
   buildPresets();
   buildDhTable();
   setTargetInputs(state.robot.target, null);
@@ -200,28 +203,89 @@ function buildTuneJointOptions() {
   state.robot.dh.forEach((joint, index) => {
     const option = document.createElement('option');
     option.value = String(index);
-    option.textContent = 'J' + (index + 1) + ' - ' + joint.label;
+    const name = joint.label.replace(/^q\d+\s*/, '').replace(/[()]/g, '').trim();
+    option.textContent = 'J' + (index + 1) + (name ? ' ' + name : '');
+    option.title = joint.label;
     el.tuneJoint.appendChild(option);
   });
   el.tuneJoint.value = String(Math.min(state.tuneJoint, state.robot.dh.length - 1));
 }
 
-function loadGainsIntoInputs() {
-  const loop = state.loops[state.tuneJoint];
-  if (!loop) return;
-  el.kp.value = loop.pid.gains.kp;
-  el.ki.value = loop.pid.gains.ki;
-  el.kd.value = loop.pid.gains.kd;
+function buildGainsTable() {
+  const tbody = el.gainsTable.querySelector('tbody');
+  tbody.innerHTML = '';
+  state.robot.dh.forEach((joint, index) => {
+    const row = document.createElement('tr');
+    row.dataset.joint = String(index);
+    row.className = index === state.tuneJoint ? 'active' : '';
+    row.addEventListener('click', (event) => {
+      if (event.target.tagName === 'INPUT') return;
+      state.tuneJoint = index;
+      el.tuneJoint.value = String(index);
+      refreshGainsTable();
+      drawPlot();
+    });
+
+    const name = document.createElement('td');
+    name.textContent = 'J' + (index + 1);
+    row.appendChild(name);
+
+    ['kp', 'ki', 'kd'].forEach((key) => {
+      const cell = document.createElement('td');
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = key === 'kd' ? '0.1' : '0.5';
+      input.value = state.loops[index].pid.gains[key];
+      input.addEventListener('change', () => {
+        const parsed = parseFloat(input.value);
+        if (!Number.isFinite(parsed)) return;
+        state.loops[index].pid.setGains({ [key]: parsed });
+        refreshGainsTable();
+      });
+      cell.appendChild(input);
+      row.appendChild(cell);
+    });
+
+    for (const key of ['wn', 'zeta', 'overshoot']) {
+      const cell = document.createElement('td');
+      cell.className = 'computed';
+      cell.dataset.metric = key;
+      row.appendChild(cell);
+    }
+
+    tbody.appendChild(row);
+  });
+  refreshGainsTable();
 }
 
-function applyGainsFromInputs() {
-  const gains = {
-    kp: parseFloat(el.kp.value),
-    ki: parseFloat(el.ki.value),
-    kd: parseFloat(el.kd.value)
-  };
-  if (!Number.isFinite(gains.kp) || !Number.isFinite(gains.ki) || !Number.isFinite(gains.kd)) return;
-  state.loops[state.tuneJoint].pid.setGains(gains);
+/** Rewrite the numbers the table computes from the gains. */
+function refreshGainsTable() {
+  const rows = el.gainsTable.querySelectorAll('tbody tr');
+  rows.forEach((row, index) => {
+    const loop = state.loops[index];
+    if (!loop) return;
+    row.className = index === state.tuneJoint ? 'active' : '';
+    row.querySelectorAll('input').forEach((input, position) => {
+      const key = ['kp', 'ki', 'kd'][position];
+      if (document.activeElement !== input) input.value = loop.pid.gains[key];
+    });
+    const estimate = estimateLoop(loop.pid.gains, loop.plant.params);
+    const cells = row.querySelectorAll('td.computed');
+    cells[0].textContent = fmt(estimate.wn, 1);
+    cells[1].textContent = fmt(estimate.zeta, 2);
+    cells[2].textContent = fmt(estimate.overshoot, 1) + ' %';
+  });
+}
+
+function buildWorkspaceTable() {
+  const workspace = sampleWorkspace(state.robot, 6000);
+  state.workspace = workspace;
+  el.wsOuter.textContent = fmt(workspace.radiusMax, 3) + ' m';
+  el.wsInner.textContent = fmt(workspace.radiusMin, 3) + ' m';
+  el.wsHeight.textContent = fmt(workspace.zMin, 3) + ' to ' + fmt(workspace.zMax, 3) + ' m';
+  el.wsSpan.textContent = fmt(workspace.zMax - workspace.zMin, 3) + ' m';
+  el.wsSamples.textContent = '6000';
+  el.scene.setWorkspace(el.workspaceToggle.checked ? workspace : null);
 }
 
 function buildPresets() {
@@ -528,9 +592,15 @@ function init() {
   el.trailToggle = $('trailToggle');
   el.controlToggle = $('controlToggle');
   el.tuneJoint = $('tuneJoint');
-  el.kp = $('kp');
-  el.ki = $('ki');
-  el.kd = $('kd');
+  el.gainsTable = $('gainsTable');
+  el.workspaceToggle = $('workspaceToggle');
+  el.loadTorque = $('loadTorque');
+  el.loadOut = $('loadOut');
+  el.wsOuter = $('wsOuter');
+  el.wsInner = $('wsInner');
+  el.wsHeight = $('wsHeight');
+  el.wsSpan = $('wsSpan');
+  el.wsSamples = $('wsSamples');
   el.controlResult = $('controlResult');
   el.metrics = $('metrics');
 
@@ -557,6 +627,7 @@ function init() {
     buildDhTable();
     buildJointControls();
     el.scene.setRobot(state.robot);
+    buildWorkspaceTable();
     syncLoopsToPose();
     update(true);
   });
@@ -572,18 +643,41 @@ function init() {
   el.controlToggle.addEventListener('change', () => enableControl(el.controlToggle.checked));
   el.tuneJoint.addEventListener('change', () => {
     state.tuneJoint = Number(el.tuneJoint.value) || 0;
-    loadGainsIntoInputs();
+    refreshGainsTable();
     drawPlot();
   });
-  [el.kp, el.ki, el.kd].forEach((input) => {
-    input.addEventListener('change', applyGainsFromInputs);
-  });
   $('applyAllGains').addEventListener('click', () => {
-    applyGainsFromInputs();
     const gains = state.loops[state.tuneJoint].pid.gains;
     state.loops.forEach((loop) => loop.pid.setGains({ kp: gains.kp, ki: gains.ki, kd: gains.kd }));
+    refreshGainsTable();
     el.controlResult.className = 'ik-result';
-    el.controlResult.textContent = 'Kp ' + gains.kp + ', Ki ' + gains.ki + ', Kd ' + gains.kd + ' applied to every joint.';
+    el.controlResult.textContent = 'Kp ' + gains.kp + ', Ki ' + gains.ki + ', Kd ' + gains.kd + ' copied to every joint.';
+  });
+
+  el.loadTorque.addEventListener('input', () => {
+    const load = parseFloat(el.loadTorque.value) || 0;
+    el.loadOut.textContent = fmt(load, 2);
+    state.loops.forEach((loop) => { loop.plant.params.load = load; });
+  });
+
+  el.workspaceToggle.addEventListener('change', () => {
+    el.scene.setWorkspace(el.workspaceToggle.checked ? state.workspace : null);
+    const fk = forwardKinematics(state.robot, state.q);
+    el.scene.fit(fk, state.robot);
+    el.scene.render();
+  });
+
+  $('zoomInBtn').addEventListener('click', () => { el.scene.zoomBy(0.82); el.scene.render(); });
+  $('zoomOutBtn').addEventListener('click', () => { el.scene.zoomBy(1.22); el.scene.render(); });
+  $('fitBtn').addEventListener('click', () => {
+    const fk = forwardKinematics(state.robot, state.q);
+    el.scene.fit(fk, state.robot);
+    el.scene.render();
+  });
+  $('scene').addEventListener('dblclick', () => {
+    const fk = forwardKinematics(state.robot, state.q);
+    el.scene.fit(fk, state.robot);
+    el.scene.render();
   });
   $('stepTestBtn').addEventListener('click', runStepTest);
 
@@ -603,6 +697,9 @@ function init() {
   const requested = params.get('robot');
   const start = ROBOTS.some((robot) => robot.id === requested) ? requested : ROBOTS[0].id;
   selectRobot(start);
+
+  // Small handle for debugging and for scripted checks in a headless browser.
+  window.__studio = { state, scene: el.scene };
 
   setInterval(simulationTick, 16);
 }

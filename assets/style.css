@@ -343,6 +343,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   width: 100%;
   height: 100%;
   cursor: grab;
+  touch-action: none;
 }
 
 #scene:active { cursor: grabbing; }
@@ -362,6 +363,85 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 
 .overlay .check { margin: 0; }
+
+.zoom-group { display: flex; gap: 4px; }
+
+.zoom-group button { min-width: 30px; padding: 4px 8px; }
+
+.unit { color: #5c6a7a; font-size: 11px; }
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table thead th {
+  text-align: left;
+  font-size: 10.5px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 0 6px 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.data-table tbody td,
+.data-table tbody th {
+  padding: 5px 6px;
+  border-bottom: 1px solid #16202b;
+  text-align: left;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.data-table tbody th {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.data-table tbody tr:last-child td,
+.data-table tbody tr:last-child th { border-bottom: none; }
+
+.data-table tbody tr:hover td,
+.data-table tbody tr:hover th { background: #131c26; }
+
+.data-table tbody tr.active td,
+.data-table tbody tr.active th { background: #142a3a; }
+
+.data-table input[type="number"] {
+  width: 100%;
+  min-width: 54px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.data-table .computed { color: var(--muted); }
+
+.gains { display: grid; gap: 8px; }
+
+.gains .hint { margin: 0; }
+
+.workspace th { width: 46%; }
+
+/* The DH editor lives in the narrow right column: keep its five columns inside it. */
+#dhTable { font-size: 11.5px; table-layout: fixed; }
+#dhTable thead th { padding: 4px 3px; font-size: 9.5px; letter-spacing: 0.4px; }
+#dhTable tbody td, #dhTable tbody th { padding: 4px 3px; }
+#dhTable tbody th { white-space: normal; }
+#dhTable col.col-joint { width: 16%; }
+#dhTable col.col-type { width: 14%; }
+#dhTable col.col-a { width: 24%; }
+#dhTable col.col-alpha { width: 24%; }
+#dhTable col.col-d { width: 22%; }
+#dhTable input[type="number"] { min-width: 0; padding: 3px 4px; font-size: 11px; }
+
+.field label { display: flex; align-items: baseline; gap: 6px; }
+.field select { width: 100%; }
+.field label .unit { white-space: nowrap; }
 
 .canvas-hint {
   margin: 0;

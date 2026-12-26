@@ -244,6 +244,62 @@ export class RobotView {
     this.resetTrail();
   }
 
+  /** Draw the sampled workspace envelope: outer cylinder, height bounds, inner hole. */
+  setWorkspace(workspace) {
+    if (this.workspaceGroup) {
+      this.group.remove(this.workspaceGroup);
+      this.workspaceGroup.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        if (child.material) child.material.dispose();
+      });
+      this.workspaceGroup = null;
+    }
+    this.workspace = workspace || null;
+    if (!workspace) return;
+    const segments = 96;
+    const points = [];
+    const circle = (radius, z) => {
+      for (let i = 0; i < segments; i++) {
+        const a1 = (i / segments) * Math.PI * 2;
+        const a2 = ((i + 1) / segments) * Math.PI * 2;
+        points.push(Math.cos(a1) * radius, Math.sin(a1) * radius, z);
+        points.push(Math.cos(a2) * radius, Math.sin(a2) * radius, z);
+      }
+    };
+    circle(workspace.radiusMax, workspace.zMin);
+    circle(workspace.radiusMax, workspace.zMax);
+    if (workspace.radiusMin > 0.02) {
+      circle(workspace.radiusMin, workspace.zMin);
+      circle(workspace.radiusMin, workspace.zMax);
+    }
+    const ribs = 8;
+    for (let i = 0; i < ribs; i++) {
+      const a = (i / ribs) * Math.PI * 2;
+      const x = Math.cos(a) * workspace.radiusMax;
+      const y = Math.sin(a) * workspace.radiusMax;
+      points.push(x, y, workspace.zMin, x, y, workspace.zMax);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    const lines = new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({ color: 0x4ea6d8, transparent: true, opacity: 0.55 })
+    );
+    this.workspaceGroup = new THREE.Group();
+    this.workspaceGroup.add(lines);
+    this.group.add(this.workspaceGroup);
+  }
+
+  zoomBy(factor) {
+    this.orbit.radius = Math.max(0.3, Math.min(16, this.orbit.radius * factor));
+    this.updateCamera();
+  }
+
+  fit(fk, robot) {
+    if (fk && robot) this.frameToPositions(fk.positions, robot);
+    else this.updateCamera();
+  }
+
   resetTrail() {
     this.trailCount = 0;
     this.trailGeometry.setDrawRange(0, 0);
@@ -341,37 +397,33 @@ export class RobotView {
     if (!positions || !positions.length) return;
     const points = positions.map(toWorld);
     const box = new THREE.Box3().setFromPoints(points);
-    box.expandByScalar(Math.max(0.07, (robot ? robot.reach : 1) * 0.1));
+    // Frame the arm itself and let the envelope wireframe give context around it.
+    box.expandByScalar(Math.max(0.08, (robot ? robot.reach : 1) * 0.16));
     const center = box.getCenter(new THREE.Vector3());
 
     // A flat arm reads better from above and square on; a standing arm from the side.
     const flat = robot && robot.baseHeight <= 0.02;
-    this.orbit.phi = flat ? 0.8 : 1.02;
+    this.orbit.phi = flat ? 0.62 : 1.02;
     this.orbit.theta = flat ? Math.PI / 2 : 0.85;
     this.orbit.target.copy(center);
     if (robot && robot.baseHeight > 0.02) {
       this.orbit.target.y = Math.max(this.orbit.target.y, robot.baseHeight * 0.55);
     }
 
-    // Fit by projecting the box corners: this respects the viewport aspect ratio.
-    const corners = [];
-    for (const x of [box.min.x, box.max.x]) {
-      for (const y of [box.min.y, box.max.y]) {
-        for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
-      }
-    }
+    // Fit by projecting the joint origins, not the box corners: the box has empty
+    // corners that would push the camera back and shrink the arm in the frame.
     let distance = Math.max(0.7, box.getSize(new THREE.Vector3()).length());
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < 5; pass++) {
       this.orbit.radius = distance;
       this.updateCamera();
       this.camera.updateMatrixWorld(true);
       let worst = 0;
-      for (const corner of corners) {
-        const projected = corner.clone().project(this.camera);
+      for (const point of points) {
+        const projected = point.clone().project(this.camera);
         worst = Math.max(worst, Math.abs(projected.x), Math.abs(projected.y));
       }
       if (!Number.isFinite(worst) || worst < 1e-6) break;
-      distance *= worst / 0.86;
+      distance *= worst / 0.62;
     }
     this.orbit.radius = Math.min(18, Math.max(0.4, distance));
     this.updateCamera();
@@ -389,7 +441,7 @@ export class RobotView {
 
   resetView(fk, robot) {
     this.orbit.theta = 0.85;
-    this.orbit.phi = robot && robot.baseHeight > 0.02 ? 1.02 : 0.8;
+    this.orbit.phi = robot && robot.baseHeight > 0.02 ? 1.02 : 0.62;
     if (fk && robot) this.frameToPositions(fk.positions, robot);
     else this.updateCamera();
   }

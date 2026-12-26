@@ -18,6 +18,8 @@ import {
   withinLimits
 } from '../assets/kinematics.js';
 import { ROBOTS, getRobot } from '../assets/robots.js';
+import { sampleWorkspace, estimateLoop } from '../assets/kinematics.js';
+import { DEFAULT_PLANT } from '../assets/control.js';
 
 let failures = 0;
 let checks = 0;
@@ -221,6 +223,34 @@ for (const example of worked) {
     'got ' + pose.map((v) => v.toFixed(4)).join(', ')
   );
 }
+
+
+// --- workspace sampling ---------------------------------------------------
+const planarSpace = sampleWorkspace(planar, 3000);
+check('planar workspace outer radius matches the arm length', Math.abs(planarSpace.radiusMax - 1.05) < 1e-6, String(planarSpace.radiusMax));
+check('planar workspace stays in its plane', Math.abs(planarSpace.zMax - planarSpace.zMin) < 1e-9, JSON.stringify(planarSpace));
+check('planar inner radius is the difference of the links or more', planarSpace.radiusMin > 0.1 && planarSpace.radiusMin < 0.3, String(planarSpace.radiusMin));
+
+const scaraSpace = sampleWorkspace(scara, 3000);
+check('scara workspace reaches 0.9 m', Math.abs(scaraSpace.radiusMax - 0.9) < 1e-6, String(scaraSpace.radiusMax));
+check('scara prismatic travel sets the height span', Math.abs(scaraSpace.zMax - scaraSpace.zMin - 0.7) < 0.02, JSON.stringify(scaraSpace));
+
+const armSpace = sampleWorkspace(arm6, 3000);
+check('six axis workspace is inside its link lengths', armSpace.radiusMax < 1.0 && armSpace.radiusMax > 0.7, String(armSpace.radiusMax));
+check('six axis workspace has height', armSpace.zMax - armSpace.zMin > 1.0, JSON.stringify(armSpace));
+
+// Sampling is deterministic: two calls give the same envelope.
+const repeatSpace = sampleWorkspace(arm6, 3000);
+check('workspace sampling is deterministic', JSON.stringify(repeatSpace) === JSON.stringify(armSpace));
+
+// --- loop estimate --------------------------------------------------------
+const estimate = estimateLoop({ kp: 30, ki: 6, kd: 1.5 }, DEFAULT_PLANT);
+check('natural frequency follows sqrt(kp/J)', Math.abs(estimate.wn - Math.sqrt(30 / DEFAULT_PLANT.inertia)) < 1e-9, String(estimate.wn));
+check('damping ratio follows the standard form', Math.abs(estimate.zeta - (DEFAULT_PLANT.damping + 1.5) / (2 * Math.sqrt(30 * DEFAULT_PLANT.inertia))) < 1e-9, String(estimate.zeta));
+check('predicted overshoot is small but not zero', estimate.overshoot > 0.5 && estimate.overshoot < 10, String(estimate.overshoot));
+const stiffEstimate = estimateLoop({ kp: 30, ki: 6, kd: 0 }, DEFAULT_PLANT);
+check('removing Kd lowers the damping ratio', stiffEstimate.zeta < estimate.zeta, String(stiffEstimate.zeta));
+check('removing Kd raises the predicted overshoot', stiffEstimate.overshoot > estimate.overshoot * 2, String(stiffEstimate.overshoot));
 
 if (failures) {
   console.error('\n' + failures + ' of ' + checks + ' checks failed');

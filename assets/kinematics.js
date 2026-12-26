@@ -542,6 +542,51 @@ export function solveIK(robot, target, options = {}) {
   };
 }
 
+/**
+ * Sample the joint space and report the envelope the tool can reach: the
+ * radial and height bounds of the end effector. Deterministic, so the numbers
+ * are stable between runs.
+ */
+export function sampleWorkspace(robot, count = 6000) {
+  let state = 20260101;
+  const next = () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+  let radiusMin = Infinity;
+  let radiusMax = 0;
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const q = robot.dh.map((joint) => joint.min + next() * (joint.max - joint.min));
+    const position = forwardKinematics(robot, q).ee.position;
+    const radius = Math.hypot(position[0], position[1]);
+    if (radius < radiusMin) radiusMin = radius;
+    if (radius > radiusMax) radiusMax = radius;
+    if (position[2] < zMin) zMin = position[2];
+    if (position[2] > zMax) zMax = position[2];
+  }
+  return {
+    radiusMin: Number.isFinite(radiusMin) ? radiusMin : 0,
+    radiusMax,
+    zMin: Number.isFinite(zMin) ? zMin : 0,
+    zMax: Number.isFinite(zMax) ? zMax : 0
+  };
+}
+
+/**
+ * Second order estimate for a joint loop: natural frequency, damping ratio and
+ * the overshoot those two predict. Useful as a starting point, not a promise.
+ */
+export function estimateLoop(gains, plant) {
+  const kp = Math.max(1e-6, gains.kp);
+  const inertia = Math.max(1e-9, plant.inertia);
+  const wn = Math.sqrt(kp / inertia);
+  const zeta = (plant.damping + gains.kd) / (2 * Math.sqrt(kp * inertia));
+  const overshoot = zeta < 1 ? Math.exp((-Math.PI * zeta) / Math.sqrt(1 - zeta * zeta)) * 100 : 0;
+  return { wn, zeta, overshoot };
+}
+
 export function reachable(robot, target) {
   const result = solveIK(robot, target, { seed: robot.home });
   return result.ok && result.error.position < 1e-3;
